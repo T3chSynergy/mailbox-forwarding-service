@@ -4,8 +4,8 @@
 > [Entscheidungen](#entscheidungen)). Regel-Engine mit KI-Schritt, Abholung,
 > Umleitung, Löschen, Routing-Protokoll, Windows-Dienst und Weboberfläche
 > (Anmeldung, Rollen, Regel-Editor mit Regeltest, Protokoll, Administration)
-> sind umgesetzt. Als Nächstes steht der Pilot an. Noch offen sind die
-> Punkte unter [Offene Fragen](#offene-fragen).
+> sind umgesetzt. Als Nächstes steht der Pilot an. Noch offen ist der Punkt
+> unter [Offene Fragen](#offene-fragen).
 
 ## Ziel
 
@@ -28,7 +28,9 @@ sehen im **Routing-Protokoll**, wie Mails geroutet wurden.
 | Weiterleitungsart | **Umleiten**: Die Mail kommt unverändert beim Ziel an, Antworten gehen direkt an den ursprünglichen Absender. |
 | Regelauswertung | **Regelbasis, die erste passende Regel gewinnt.** |
 | Keine Regel passt | **Auffangregel**: Umleitung an ein festgelegtes Funktionspostfach je Quellpostfach. |
-| Original im Quellpostfach | Wird **gelöscht, wenn es umgeleitet wurde**, sonst bleibt es liegen. |
+| Original im Quellpostfach | Wird nach dem Umleiten **in den Papierkorb („Gelöschte Elemente“) verschoben**, sonst bleibt es liegen. Endgültiges Löschen ist je Postfach einstellbar, aber nicht vorgesehen. |
+| Erlaubte Ziel-Domains | Werden **vom Betrieb vorgegeben** und in `appsettings.json` eingetragen (`AllowedTargetDomains`); Regeln mit anderen Zielen lassen sich nicht speichern. |
+| AD-Gruppen | Werden **je Bereich vorgegeben** und von der Administration in der Oberfläche zugeordnet; Administrationsgruppen in `Web:AdminGroups`. |
 | Regelkriterien | Überwiegend **KI-gestützt**: Die KI liefert ein **festes Ergebnis** (Buchstabe, Auswahl oder Ja/Nein) und einen **Konfidenzwert**, die Regel entscheidet darauf basierend. Ergänzend einfache Bedingungen (Absender, Betreff …). |
 | KI | Internes Sprachmodell über **Open WebUI** |
 | An die KI geht | **Nur der Mailtext.** Anlagen werden nicht ausgewertet (Datenschutz und Performance), auch Absender und Betreff gehen nicht an die KI. |
@@ -255,10 +257,5 @@ Seiten:
 
 ## Offene Fragen
 
-1. **Löschen:** Reicht es, das Original in „Gelöschte Elemente“ zu verschieben,
-   oder soll es endgültig gelöscht werden?
-2. **Erlaubte Ziel-Domains:** Nur die eigene Domain, oder auch externe Adressen?
-3. **AD-Gruppen:** Gibt es schon Gruppen je Bereich, die für die Rollen genutzt
-   werden können?
-4. **Sonderfälle bei Buchstaben** wie „Sch“ oder „St“ als eigene Zuständigkeit?
+1. **Sonderfälle bei Buchstaben** wie „Sch“ oder „St“ als eigene Zuständigkeit?
    Das ginge mit dem Antworttyp „Auswahl“ (A, B, …, Sch, St, …, Z).
