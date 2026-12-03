@@ -75,6 +75,24 @@ public sealed class RoutingEngineTests
     }
 
     [Fact]
+    public async Task RuleBaseDisabled_AllMailsGoToCatchAll()
+    {
+        var ai = new FakeAi("K");
+        var mailbox = MailboxWithLetterRule();
+        mailbox.RulesEnabled = false;
+        var fixedRule = new RoutingRule { Name = "Rechnungen", Order = 0 };
+        fixedRule.Conditions.Add(new RuleCondition { Field = ConditionField.Subject, Value = "Rechnung" });
+        fixedRule.Targets.Add("buchhaltung@example.org");
+        mailbox.Rules.Add(fixedRule);
+
+        var decision = await new RoutingEngine(ai).DecideAsync(mailbox, Mail(subject: "Rechnung 1"), cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal(RoutingOutcome.CatchAll, decision.Outcome);
+        Assert.Equal([CatchAll], decision.Targets);
+        Assert.Equal(0, ai.Calls);
+    }
+
+    [Fact]
     public async Task AiSwitchedOffForMailbox_RulesWithoutAiStillApply()
     {
         var ai = new FakeAi("K");

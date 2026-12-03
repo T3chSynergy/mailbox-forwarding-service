@@ -22,6 +22,11 @@ public sealed class SourceMailbox
     public bool DryRun { get; set; }
 
     /// <summary>
+    /// Regelbasis aktiv. Ist sie deaktiviert, gehen alle Mails direkt an die Auffangregel (auch ohne KI).
+    /// </summary>
+    public bool RulesEnabled { get; set; } = true;
+
+    /// <summary>
     /// KI-Regeln für dieses Postfach aktiv. Ist die KI aus, werden KI-Regeln übersprungen und die Mails landen
     /// in der Auffangregel.
     /// </summary>

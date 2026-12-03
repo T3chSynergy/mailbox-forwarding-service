@@ -30,7 +30,8 @@ sehen im **Routing-Protokoll**, wie Mails geroutet wurden.
 | Regelkriterien | Überwiegend **KI-gestützt**: Die KI liefert ein **festes Ergebnis** (Buchstabe, Auswahl oder Ja/Nein) und einen **Konfidenzwert**, die Regel entscheidet darauf basierend. Ergänzend einfache Bedingungen (Absender, Betreff …). |
 | KI | Internes Sprachmodell über **Open WebUI** |
 | An die KI geht | **Nur der Mailtext.** Anlagen werden nicht ausgewertet (Datenschutz und Performance), auch Absender und Betreff gehen nicht an die KI. |
-| KI ausschaltbar | **Global und je Quellpostfach.** Ist die KI aus, werden KI-Regeln übersprungen und die Mails gehen an die Auffangregel. |
+| KI ausschaltbar | **Global und je Quellpostfach.** Ist die KI aus, werden nur KI-Regeln übersprungen; normale Regeln arbeiten weiter, der Rest geht an die Auffangregel. |
+| Regelbasis abschaltbar | **Je Quellpostfach.** Ist die Regelbasis deaktiviert, gehen alle Mails direkt an die Auffangregel. |
 | Anmeldung Weboberfläche | **Windows-Anmeldung (Active Directory)**, Rollen über AD-Gruppen |
 | Datenbank | **SQLite** (eine Datei, kein Server). Über Entity Framework Core später auf SQL Server umstellbar. |
 | Mengengerüst | ca. **1.000 Mails pro Tag**, Umleitung innerhalb von **15 Minuten** reicht |
@@ -117,7 +118,9 @@ Ist die **KI nicht erreichbar**, wird die Mail **nicht** an die Auffangregel
 gegeben, sondern bleibt liegen und wird beim nächsten Durchlauf erneut geprüft.
 Sonst würde ein Ausfall alle Mails ins Auffangpostfach schieben. Wer bewusst
 ohne KI arbeiten will, **schaltet sie aus** (global oder je Postfach); dann
-gehen die Mails sofort an die Auffangregel.
+arbeiten nur noch die normalen Regeln, alles andere geht an die Auffangregel.
+Zusätzlich lässt sich je Postfach die **ganze Regelbasis deaktivieren**; dann
+gehen alle Mails direkt an die Auffangregel.
 
 Technisch fordert der Dienst die Antwort als JSON mit festem Schema an
 (`antwort` aus der erlaubten Liste, `konfidenz` 0–100, kurze `begruendung`),
