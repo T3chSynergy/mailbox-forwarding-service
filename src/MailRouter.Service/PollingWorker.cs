@@ -1,4 +1,5 @@
 using MailRouter.Core.Routing;
+using MailRouter.Infrastructure.Application;
 using MailRouter.Infrastructure.Configuration;
 using MailRouter.Infrastructure.Processing;
 using Microsoft.Extensions.Options;
@@ -6,8 +7,8 @@ using Microsoft.Extensions.Options;
 namespace MailRouter.Service;
 
 /// <summary>
-/// Fragt alle aktiven Quellpostfächer im eingestellten Intervall ab. Änderungen an Postfächern und Regeln in
-/// <c>appsettings.json</c> wirken ab dem nächsten Durchlauf, ohne Neustart.
+/// Fragt alle aktiven Quellpostfächer im eingestellten Intervall ab. Postfächer, Regeln und Schalter kommen aus der
+/// Datenbank (gepflegt in der Weboberfläche); Änderungen wirken ab dem nächsten Durchlauf.
 /// </summary>
 internal sealed partial class PollingWorker(
     IServiceProvider services,
@@ -20,7 +21,14 @@ internal sealed partial class PollingWorker(
         while (!stoppingToken.IsCancellationRequested)
         {
             var options = optionsMonitor.CurrentValue;
-            await RunOnceAsync(options, stoppingToken).ConfigureAwait(false);
+            try
+            {
+                await RunOnceAsync(options, stoppingToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                LogRunFailed(logger, ex);
+            }
 
             try
             {
@@ -51,28 +59,36 @@ internal sealed partial class PollingWorker(
             LogCleanupFailed(logger, ex);
         }
 
+        var store = scope.ServiceProvider.GetRequiredService<MailboxStore>();
+        var aiEnabled = await store.GetAiEnabledAsync(options.Ai.Enabled, stoppingToken).ConfigureAwait(false);
         var validator = new RuleValidator(options.AllowedTargetDomains);
         var processor = scope.ServiceProvider.GetRequiredService<MailboxProcessor>();
-        foreach (var mailbox in options.Mailboxes.Where(m => m.Enabled))
+
+        foreach (var (id, mailbox) in await store.LoadActiveAsync(stoppingToken).ConfigureAwait(false))
         {
             var errors = MailboxValidation.Validate(mailbox, validator);
             if (errors.Count > 0)
             {
-                LogInvalidMailbox(logger, mailbox.Name, string.Join(" | ", errors));
+                var message = string.Join(" | ", errors);
+                LogInvalidMailbox(logger, mailbox.Name, message);
+                await store.RecordRunAsync(id, "Konfiguration ungültig: " + message, stoppingToken).ConfigureAwait(false);
                 continue;
             }
 
             try
             {
-                var result = await processor.ProcessAsync(mailbox, options, stoppingToken).ConfigureAwait(false);
+                var result = await processor.ProcessAsync(mailbox, options, aiEnabled, stoppingToken).ConfigureAwait(false);
                 if (result.Fetched > 0)
                 {
                     LogResult(logger, mailbox.Name, result.Fetched, result.Redirected, result.DryRun, result.Deferred, result.Errors);
                 }
+
+                await store.RecordRunAsync(id, null, stoppingToken).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 LogMailboxFailed(logger, ex, mailbox.Name);
+                await store.RecordRunAsync(id, ex.GetBaseException().Message, stoppingToken).ConfigureAwait(false);
             }
         }
     }
@@ -91,4 +107,7 @@ internal sealed partial class PollingWorker(
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Bereinigung des Protokolls fehlgeschlagen")]
     private static partial void LogCleanupFailed(ILogger logger, Exception exception);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Durchlauf fehlgeschlagen")]
+    private static partial void LogRunFailed(ILogger logger, Exception exception);
 }

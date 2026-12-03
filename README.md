@@ -6,10 +6,12 @@ Funktionspostfächer oder Personen weiterleitet. Über eine Weboberfläche verwa
 die Bereiche die Regeln für ihre Postfächer selbst und sehen, wie jede Mail
 geroutet wurde.
 
-> **Status:** In Entwicklung. Der Windows-Dienst holt ab, wertet Regeln (mit
-> KI) aus, leitet um, löscht das Original und schreibt das Routing-Protokoll.
-> Postfächer und Regeln stehen vorerst in `appsettings.json`; die Weboberfläche
-> folgt. Entscheidungen, Umsetzungsplan und offene Fragen:
+> **Status:** Bereit für einen Pilot im Testmodus. Der Windows-Dienst holt ab,
+> wertet Regeln (mit KI) aus, leitet um, löscht das Original und schreibt das
+> Routing-Protokoll. In der Weboberfläche (Windows-Anmeldung) pflegen die
+> Bereiche ihre Regeln, testen sie und sehen das Protokoll; die Administration
+> verwaltet Bereiche, AD-Gruppen und Postfächer. Entscheidungen, Umsetzungsplan
+> und offene Fragen:
 > [docs/architektur.md](docs/architektur.md), Einrichtung:
 > [docs/betrieb.md](docs/betrieb.md).
 
@@ -45,8 +47,11 @@ info@…        ──►        │           (KI + Zuordnung)       │       
 
 - Läuft als **Windows-Dienst** unter einem eigenen Dienstkonto, Mailserver ist
   Exchange On-Premises.
-- Alle 5 Minuten werden die Quellpostfächer abgefragt; Postfächer und Regeln
-  stehen vorerst in `appsettings.json` und werden ohne Neustart übernommen.
+- Alle 5 Minuten werden die Quellpostfächer abgefragt. Postfächer und Regeln
+  stehen in der Datenbank und werden in der Weboberfläche gepflegt; Änderungen
+  gelten ab dem nächsten Durchlauf.
+- Die Weboberfläche läuft im selben Dienst (Standard-Port 5080) mit
+  Windows-Anmeldung. Rechte kommen aus AD-Gruppen je Bereich.
 - Zugangsdaten werden **nicht im Repository** gespeichert, auf dem Server per
   DPAPI verschlüsselt (siehe [SECURITY.md](SECURITY.md)).
 - Einrichtung, Exchange-Voraussetzungen und Konfiguration:
@@ -74,11 +79,19 @@ MAILROUTER_TEST_MAILSERVER=localhost dotnet test --solution MailRouter.slnx
 
 Ohne `MAILROUTER_TEST_MAILSERVER` werden nur diese Tests übersprungen.
 
+Die Weboberfläche lokal starten (ohne Windows-Anmeldung, mit einer festen
+Testperson aus `appsettings.Development.json`, ohne Abholung):
+
+```bash
+ASPNETCORE_ENVIRONMENT=Development dotnet run --project src/MailRouter.Service
+# danach http://localhost:5080 öffnen
+```
+
 | Ordner | Inhalt |
 | --- | --- |
 | `src/MailRouter.Core` | Fachmodell und Regel-Engine, ohne Abhängigkeit zu IMAP, Datenbank oder Web |
-| `src/MailRouter.Infrastructure` | KI-Anbindung (Open WebUI), IMAP-Abholung, SMTP-Umleitung, Verarbeitung je Postfach, Datenbank (SQLite, EF Core) |
-| `src/MailRouter.Service` | Windows-Dienst: Abrufschleife, Konfiguration, Verschlüsselung von Zugangsdaten |
+| `src/MailRouter.Infrastructure` | KI-Anbindung (Open WebUI), IMAP-Abholung, SMTP-Umleitung, Verarbeitung je Postfach, Datenbank (SQLite, EF Core), Anwendungsfälle der Oberfläche mit Rechteprüfung |
+| `src/MailRouter.Service` | Windows-Dienst: Abrufschleife, Weboberfläche (Blazor Server, Windows-Anmeldung), Konfiguration, Verschlüsselung von Zugangsdaten |
 | `tests/` | Unit- und Ende-zu-Ende-Tests (xUnit v3) |
 | `deploy/` | Installationsskript für den Windows-Dienst |
 

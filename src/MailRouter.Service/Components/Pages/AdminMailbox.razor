@@ -1,0 +1,160 @@
+@page "/admin/postfaecher/neu"
+@page "/admin/postfaecher/{Id:int}"
+@using MailKit.Security
+@using MailRouter.Infrastructure.Configuration
+@inject AdminService AdminService
+@inject CurrentUser CurrentUser
+@inject NavigationManager Navigation
+
+<PageTitle>Postfach – MailRouter</PageTitle>
+
+<p><a href="admin">← zurück zur Administration</a></p>
+
+@if (_loadError is not null)
+{
+    <p class="error">@_loadError</p>
+}
+else if (_model is not null)
+{
+    <h1>@(_model.Id == 0 ? "Neues Postfach" : _model.Name)</h1>
+
+    <section class="panel">
+        <h2>Postfach</h2>
+        <div class="form">
+            <label>Name <input @bind="_model.Name" placeholder="z. B. Bewerbungen" /></label>
+            <label>Adresse <input @bind="_model.Address" placeholder="bewerbungen@example.org" /></label>
+            <label>
+                Bereich
+                <select @bind="_model.DepartmentId">
+                    <option value="0">– bitte wählen –</option>
+                    @foreach (var d in _departments)
+                    {
+                        <option value="@d.Id">@d.Name</option>
+                    }
+                </select>
+            </label>
+            <label>Auffangadresse <input @bind="_model.CatchAllAddress" placeholder="posteingang@example.org" /></label>
+            <label class="check"><input type="checkbox" @bind="_model.Enabled" /> Abholung aktiv</label>
+            <label class="check"><input type="checkbox" @bind="_model.DryRun" /> Testmodus (nichts umleiten, nichts löschen)</label>
+            <label class="check"><input type="checkbox" @bind="_model.RulesEnabled" /> Regelbasis aktiv</label>
+            <label class="check"><input type="checkbox" @bind="_model.AiEnabled" /> KI-Regeln aktiv</label>
+        </div>
+    </section>
+
+    <section class="panel">
+        <h2>IMAP-Zugang</h2>
+        <div class="form">
+            <label>Server <input @bind="_model.ImapHost" /></label>
+            <label>Port <input type="number" @bind="_model.ImapPort" /></label>
+            <label>
+                Verschlüsselung
+                <select @bind="_model.ImapSecurity">
+                    <option value="@SecureSocketOptions.SslOnConnect">SSL/TLS (993)</option>
+                    <option value="@SecureSocketOptions.StartTls">STARTTLS (143)</option>
+                    <option value="@SecureSocketOptions.StartTlsWhenAvailable">STARTTLS wenn verfügbar</option>
+                    <option value="@SecureSocketOptions.None">keine (nur Test)</option>
+                </select>
+            </label>
+            <label>Benutzername <input @bind="_model.ImapUsername" placeholder="DOMÄNE\dienstkonto\bewerbungen" /></label>
+            <label>
+                Passwort
+                <input type="password" autocomplete="new-password" @bind="_model.NewPassword"
+                       placeholder="@(_model.HasPassword ? "gespeichert – leer lassen für unverändert" : "")" />
+            </label>
+            <label>Ordner <input @bind="_model.ImapFolder" /></label>
+            <label>
+                Nach dem Umleiten
+                <select @bind="_model.DeleteMode">
+                    <option value="@DeleteMode.MoveToDeletedItems">in „Gelöschte Elemente“ verschieben</option>
+                    <option value="@DeleteMode.Permanent">endgültig löschen</option>
+                </select>
+            </label>
+            @if (_model.DeleteMode == DeleteMode.MoveToDeletedItems)
+            {
+                <label>Papierkorb-Ordner (falls der Server keinen meldet) <input @bind="_model.DeletedItemsFolder" /></label>
+            }
+        </div>
+        <p class="hint">Das Passwort wird mit DPAPI des Servers verschlüsselt gespeichert und nie wieder angezeigt.</p>
+    </section>
+
+    @if (_errors.Count > 0)
+    {
+        <ul class="error">
+            @foreach (var e in _errors)
+            {
+                <li>@e</li>
+            }
+        </ul>
+    }
+
+    <p>
+        <button class="primary" @onclick="SaveAsync">Speichern</button>
+        <a class="button" href="admin">Abbrechen</a>
+        @if (_model.Id != 0)
+        {
+            @if (_confirmDelete)
+            {
+                <button class="danger" @onclick="DeleteAsync">Postfach samt Regeln wirklich löschen</button>
+                <button @onclick="() => _confirmDelete = false">Nein</button>
+            }
+            else
+            {
+                <button @onclick="() => _confirmDelete = true">Löschen</button>
+            }
+        }
+    </p>
+}
+
+@code {
+    [Parameter]
+    public int? Id { get; set; }
+
+    private MailboxEditModel? _model;
+    private IReadOnlyList<Department> _departments = [];
+    private IReadOnlyList<string> _errors = [];
+    private string? _loadError;
+    private bool _confirmDelete;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        try
+        {
+            var access = await CurrentUser.GetAsync();
+            _departments = await AdminService.GetDepartmentsAsync(access, CancellationToken.None);
+            _model = Id is { } id ? await AdminService.GetMailboxAsync(access, id, CancellationToken.None) : new MailboxEditModel();
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or KeyNotFoundException)
+        {
+            _loadError = ex.Message;
+        }
+    }
+
+    private async Task SaveAsync()
+    {
+        try
+        {
+            _errors = await AdminService.SaveMailboxAsync(await CurrentUser.GetAsync(), _model!, CancellationToken.None);
+            if (_errors.Count == 0)
+            {
+                Navigation.NavigateTo("admin");
+            }
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or KeyNotFoundException)
+        {
+            _errors = [ex.Message];
+        }
+    }
+
+    private async Task DeleteAsync()
+    {
+        try
+        {
+            await AdminService.DeleteMailboxAsync(await CurrentUser.GetAsync(), _model!.Id, CancellationToken.None);
+            Navigation.NavigateTo("admin");
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or KeyNotFoundException)
+        {
+            _errors = [ex.Message];
+        }
+    }
+}

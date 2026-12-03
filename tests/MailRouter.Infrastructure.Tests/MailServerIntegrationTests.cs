@@ -85,7 +85,7 @@ public sealed class MailServerIntegrationTests : IDisposable
             time,
             NullLogger<MailboxProcessor>.Instance);
 
-        var result = await processor.ProcessAsync(mailbox, new MailRouterOptions(), ct);
+        var result = await processor.ProcessAsync(mailbox, new MailRouterOptions(), true, ct);
 
         Assert.Equal(1, result.Fetched);
         Assert.Equal(1, result.Redirected);
@@ -112,7 +112,7 @@ public sealed class MailServerIntegrationTests : IDisposable
         Assert.Equal(RoutingStatus.Redirected, Assert.Single(db.RoutingLog).Status);
 
         // Zweiter Durchlauf: nichts mehr zu tun.
-        var second = await processor.ProcessAsync(mailbox, new MailRouterOptions(), ct);
+        var second = await processor.ProcessAsync(mailbox, new MailRouterOptions(), true, ct);
         Assert.Equal(0, second.Fetched);
     }
 

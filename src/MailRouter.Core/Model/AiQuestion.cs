@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace MailRouter.Core.Model;
 
 /// <summary>
@@ -19,6 +21,7 @@ public sealed class AiQuestion
     public List<string> Options { get; } = [];
 
     /// <summary>Die erlaubten Antworten für diesen Antworttyp.</summary>
+    [JsonIgnore]
     public IReadOnlyList<string> AllowedAnswers => AnswerType switch
     {
         AiAnswerType.Letter => Letters,

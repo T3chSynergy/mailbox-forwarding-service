@@ -1,0 +1,130 @@
+:root {
+  --bg: #f6f7f9;
+  --panel: #ffffff;
+  --text: #1f2328;
+  --muted: #5f6b7a;
+  --border: #d8dee4;
+  --accent: #0b5cad;
+  --ok-bg: #dcf3e3;
+  --ok: #1a6b34;
+  --info-bg: #ddeafa;
+  --info: #0b4f94;
+  --warn-bg: #fdf0cf;
+  --warn: #7a5200;
+  --bad-bg: #fbdedd;
+  --bad: #a1201b;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 15px/1.45 "Segoe UI", system-ui, sans-serif;
+}
+
+a { color: var(--accent); }
+
+.topbar {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  padding: 10px 24px;
+  background: #16324f;
+  color: #fff;
+}
+
+.topbar a { color: #fff; text-decoration: none; }
+.topbar nav { display: flex; gap: 16px; flex: 1; }
+.topbar nav a { opacity: .8; }
+.topbar nav a.active { opacity: 1; border-bottom: 2px solid #fff; }
+.brand { font-weight: 600; font-size: 17px; }
+.user { opacity: .8; font-size: 13px; }
+
+main { max-width: 1200px; margin: 0 auto; padding: 16px 24px 48px; }
+
+h1 { font-size: 24px; margin: 8px 0 12px; }
+h2 { font-size: 18px; margin: 0 0 8px; }
+h3 { font-size: 15px; margin: 16px 0 8px; }
+
+.muted { color: var(--muted); font-weight: normal; }
+.hint { color: var(--muted); font-size: 13px; }
+.error { color: var(--bad); }
+
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 16px; }
+.card, .panel {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 16px;
+}
+.panel { margin-bottom: 16px; }
+.card dl { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; margin: 8px 0; }
+.card dt { color: var(--muted); }
+.card dd { margin: 0; }
+
+.badge {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: 10px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.badge.ok { background: var(--ok-bg); color: var(--ok); }
+.badge.info { background: var(--info-bg); color: var(--info); }
+.badge.warn { background: var(--warn-bg); color: var(--warn); }
+.badge.bad { background: var(--bad-bg); color: var(--bad); }
+
+.filters { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 12px; }
+.filters label, .form label { display: flex; flex-direction: column; gap: 2px; font-size: 13px; color: var(--muted); }
+
+.form { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px 16px; margin: 8px 0; }
+.form .wide { grid-column: 1 / -1; }
+.form label.check, label.check { flex-direction: row; align-items: center; gap: 8px; color: var(--text); font-size: 14px; display: flex; margin: 4px 0; }
+label.inline { display: inline-flex; align-items: center; gap: 8px; }
+
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 6px 0; }
+.row .grow { flex: 1; min-width: 200px; }
+.row .short { width: 80px; }
+
+input, select, textarea, button, .button {
+  font: inherit;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: #fff;
+  color: var(--text);
+}
+textarea { width: 100%; resize: vertical; }
+button, .button { cursor: pointer; text-decoration: none; display: inline-block; }
+button:disabled { opacity: .5; cursor: default; }
+button.primary, .button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+button.danger { background: var(--bad); border-color: var(--bad); color: #fff; }
+
+fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+
+table.grid { width: 100%; border-collapse: collapse; background: var(--panel); }
+table.grid th, table.grid td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+table.grid th { font-size: 13px; color: var(--muted); font-weight: 600; }
+tr.clickable { cursor: pointer; }
+tr.clickable:hover { background: #f0f4f8; }
+tr.disabled td { color: var(--muted); }
+tr.detail pre, .result pre { margin: 0; white-space: pre-wrap; font-size: 13px; }
+.result { border-top: 1px solid var(--border); padding-top: 8px; }
+.actions button { padding: 2px 8px; }
+.nowrap { white-space: nowrap; }
+.department { border-top: 1px solid var(--border); padding-top: 4px; }
+.department ul { margin: 4px 0; }
+.department button { font-size: 12px; padding: 1px 6px; margin-left: 6px; }
+
+#blazor-error-ui {
+  display: none;
+  position: fixed;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  padding: 10px 24px;
+  background: var(--warn-bg);
+  color: var(--warn);
+}

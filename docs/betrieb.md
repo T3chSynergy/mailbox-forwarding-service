@@ -52,6 +52,40 @@ Das Skript installiert nach `C:\Program Files\MailRouter`, richtet den Dienst
 vorhandene `appsettings.json` und die Datenbank. Die Datenbank (`mailrouter.db`)
 wird beim ersten Start angelegt und bei Updates automatisch migriert.
 
+## Weboberfläche
+
+Die Oberfläche läuft im Dienst selbst, standardmäßig auf Port 5080
+(`"Urls": "http://*:5080"` in `appsettings.json`). Anmeldung per
+Windows-Anmeldung (Kerberos, ersatzweise NTLM); Browser im Intranet melden sich
+ohne Passwortabfrage an, wenn die Adresse in der Zone „Lokales Intranet“ liegt.
+
+- **Firewall:** eingehend TCP 5080 (bzw. 443) auf dem Server freigeben.
+- **Kerberos:** für den DNS-Namen, unter dem die Oberfläche erreichbar ist, einen
+  SPN auf dem Dienstkonto eintragen, z. B.
+  `setspn -S HTTP/mailrouter.example.org DOMAENE\svc-mailrouter$`. Ohne SPN
+  fällt die Anmeldung auf NTLM zurück.
+- **HTTPS (empfohlen):** Zertifikat aus dem Zertifikatsspeicher des Servers
+  einbinden, statt `Urls`:
+
+  ```json
+  "Kestrel": {
+    "Endpoints": {
+      "Https": {
+        "Url": "https://*:443",
+        "Certificate": { "Subject": "mailrouter.example.org", "Store": "My", "Location": "LocalMachine" }
+      }
+    }
+  }
+  ```
+
+  Das Dienstkonto braucht Leserechte auf den privaten Schlüssel des Zertifikats.
+- **Administration:** wer Bereiche, AD-Gruppen und Postfächer verwalten darf,
+  steht in `Web:AdminGroups` (AD-Gruppen im Format `DOMAENE\Gruppe`). Alle
+  anderen Rechte vergibt die Administration in der Oberfläche: je Bereich
+  AD-Gruppen mit der Rolle „Lesen“ oder „Regelverwaltung“.
+- Die Schlüssel für den Sitzungsschutz liegen im Unterordner `keys`
+  (per DPAPI verschlüsselt).
+
 ## Konfiguration (`appsettings.json`)
 
 | Einstellung | Bedeutung |
@@ -63,9 +97,12 @@ wird beim ersten Start angelegt und bei Updates automatisch migriert.
 | `Smtp` | Exchange-Empfangsconnector für das Umleiten |
 | `Ai.Enabled` | Globaler KI-Schalter |
 | `Ai.Endpoint`, `Ai.Model` | Open WebUI: `https://<server>/api/chat/completions` und Modell-ID |
-| `Mailboxes[]` | Quellpostfächer mit IMAP-Zugang, Auffangadresse, Schaltern und Regeln |
+| `Mailboxes[]` | Nur für die **einmalige Übernahme** beim ersten Start (solange die Datenbank keine Postfächer hat). Danach werden Postfächer und Regeln in der Weboberfläche gepflegt. |
+| `WorkerEnabled` | Abholung an (Standard). Aus = nur Weboberfläche |
+| `Web:AdminGroups` | AD-Gruppen mit Zugriff auf die Administration |
 
-Je Postfach:
+Je Postfach (in der Oberfläche unter Administration bzw. Regeln, bei der
+Übernahme aus `Mailboxes[]` gleichnamig):
 
 | Einstellung | Bedeutung |
 | --- | --- |
@@ -78,8 +115,8 @@ Je Postfach:
 | `Imap.DeletedItemsFolder` | Ordnername, falls der Server keinen Papierkorb meldet; deutsches Exchange: „Gelöschte Elemente“ |
 | `Rules[]` | Regelbasis, siehe [architektur.md](architektur.md#regeln) |
 
-Änderungen an Postfächern und Regeln werden ab dem nächsten Durchlauf ohne
-Neustart übernommen. Änderungen an `Smtp` und `Ai` brauchen einen Neustart des
+Änderungen an Postfächern und Regeln in der Oberfläche werden ab dem nächsten
+Durchlauf ohne Neustart übernommen. Änderungen an `Smtp` und `Ai` brauchen einen Neustart des
 Dienstes. Ungültige Postfächer bzw. Regeln werden übersprungen und im
 Ereignisprotokoll gemeldet.
 
@@ -95,19 +132,24 @@ Passwörter und den Open-WebUI-Schlüssel **auf dem Zielserver** verschlüsseln
 Das Ergebnis bei `PasswordProtected` bzw. `ApiKeyProtected` eintragen. Der
 Klartext-Wert (`Password`, `ApiKey`) ist nur für Tests gedacht.
 
+IMAP-Passwörter, die in der Oberfläche eingegeben werden, verschlüsselt der
+Dienst selbst auf dieselbe Weise; sie werden nie wieder angezeigt.
+
 ## Erster Einsatz
 
-1. Postfach mit `"DryRun": true` und `"Enabled": true` eintragen.
-2. Einige Tage laufen lassen und im Routing-Protokoll prüfen, ob die Regeln
+1. In der Administration einen Bereich anlegen, die AD-Gruppen des Bereichs
+   zuordnen und das Postfach anlegen (neue Postfächer starten im Testmodus).
+2. Regeln anlegen und mit dem Regeltest an Beispieltexten prüfen.
+3. Einige Tage laufen lassen und im Routing-Protokoll prüfen, ob die Regeln
    richtig greifen und die Konfidenzwerte passen.
-3. `DryRun` auf `false` setzen. Mails, die im Testmodus ausgewertet wurden und
+4. Auf der Regelseite den Testmodus ausschalten. Mails, die im Testmodus ausgewertet wurden und
    noch im Postfach liegen, werden dann normal umgeleitet.
 
 ## Überwachung
 
 - **Windows-Ereignisprotokoll** (Quelle „MailRouter“): Zusammenfassung je
   Durchlauf, Verbindungsfehler, ungültige Konfiguration.
-- **Routing-Protokoll** in `mailrouter.db` (Tabelle `RoutingLog`), bis die
-  Weboberfläche fertig ist z. B. mit „DB Browser for SQLite“ einsehbar. Status:
-  `Redirected`, `RedirectedCatchAll`, `DryRun`, `Deferred` (KI nicht
-  erreichbar), `Error` (wird erneut versucht), `Failed`, `LoopDetected`.
+- **Weboberfläche:** Übersicht je Postfach (letzter Durchlauf, Fehler, Anteil
+  Auffangregel) und Routing-Protokoll mit den geprüften Regeln je Mail. Status:
+  Umgeleitet, Auffangregel, Testmodus, Zurückgestellt (KI nicht erreichbar),
+  Fehler (wird erneut versucht), Fehlgeschlagen, Schleife.

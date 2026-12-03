@@ -1,0 +1,102 @@
+@inject MailboxService MailboxService
+@inject CurrentUser CurrentUser
+
+<section class="panel">
+    <h2>@Title</h2>
+    <p class="hint">
+        Beispielmail eingeben und prüfen, wohin sie geleitet würde. Die KI wird dabei wirklich gefragt,
+        umgeleitet wird nichts. Bitte keine echten personenbezogenen Daten verwenden, wenn es sich vermeiden lässt.
+    </p>
+    <div class="form">
+        <label>Absender <input @bind="_from" placeholder="max.mustermann@example.org" /></label>
+        <label>Betreff <input @bind="_subject" /></label>
+        <label class="wide">Text <textarea rows="8" @bind="_body"></textarea></label>
+    </div>
+    <p>
+        <button class="primary" @onclick="RunAsync" disabled="@_running">@(_running ? "Prüfe …" : "Testen")</button>
+    </p>
+
+    @if (_error is not null)
+    {
+        <p class="error">@_error</p>
+    }
+
+    @if (_result is { } r)
+    {
+        <div class="result">
+            <p>
+                <strong>Ergebnis:</strong>
+                @switch (r.Outcome)
+                {
+                    case RoutingOutcome.RuleMatched:
+                        <span class="badge ok">Regel „@r.RuleName“</span>
+                        break;
+                    case RoutingOutcome.CatchAll:
+                        <span class="badge info">Auffangregel</span>
+                        break;
+                    case RoutingOutcome.Deferred:
+                        <span class="badge warn">Zurückgestellt (KI nicht erreichbar)</span>
+                        break;
+                    default:
+                        <span class="badge bad">Schleife erkannt</span>
+                        break;
+                }
+                @if (r.Targets.Count > 0)
+                {
+                    <span> → @string.Join(", ", r.Targets)</span>
+                }
+                @if (r.AiAnswer is not null)
+                {
+                    <span class="muted"> (KI-Antwort „@r.AiAnswer“, @r.AiConfidence %)</span>
+                }
+            </p>
+            <pre>@string.Join(Environment.NewLine, r.Trace)</pre>
+        </div>
+    }
+</section>
+
+@code {
+    [Parameter, EditorRequired]
+    public int MailboxId { get; set; }
+
+    /// <summary>Wenn gesetzt, wird nur diese (auch ungespeicherte) Regel geprüft.</summary>
+    [Parameter]
+    public Func<RoutingRule>? RuleFactory { get; set; }
+
+    [Parameter]
+    public string Title { get; set; } = "Regeltest";
+
+    private string _from = "test@example.org";
+    private string _subject = string.Empty;
+    private string _body = string.Empty;
+    private bool _running;
+    private string? _error;
+    private RoutingDecision? _result;
+
+    private async Task RunAsync()
+    {
+        _running = true;
+        _error = null;
+        _result = null;
+        try
+        {
+            var mail = new IncomingMail
+            {
+                MessageId = $"<regeltest-{Guid.NewGuid():N}@mailrouter>",
+                From = _from.Trim(),
+                Subject = _subject,
+                BodyText = _body,
+            };
+            var access = await CurrentUser.GetAsync();
+            _result = await MailboxService.TestAsync(access, MailboxId, mail, RuleFactory?.Invoke(), CancellationToken.None);
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or KeyNotFoundException or InvalidOperationException)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _running = false;
+        }
+    }
+}

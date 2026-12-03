@@ -1,0 +1,199 @@
+@page "/admin"
+@inject AdminService AdminService
+@inject CurrentUser CurrentUser
+
+<PageTitle>Administration – MailRouter</PageTitle>
+
+<h1>Administration</h1>
+
+@if (!_isAdmin)
+{
+    <p class="error">Nur für die Administration.</p>
+}
+else
+{
+    @if (_error is not null)
+    {
+        <p class="error">@_error</p>
+    }
+
+    <section class="panel">
+        <h2>KI</h2>
+        <label class="check">
+            <input type="checkbox" checked="@_aiEnabled" @onchange="SetAiAsync" />
+            KI global eingeschaltet. Aus = KI-Regeln werden in allen Postfächern übersprungen, normale Regeln arbeiten weiter.
+        </label>
+    </section>
+
+    <section class="panel">
+        <h2>Postfächer</h2>
+        <table class="grid">
+            <thead>
+                <tr>
+                    <th>Name</th>
+                    <th>Adresse</th>
+                    <th>Bereich</th>
+                    <th>Status</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var m in _mailboxes)
+                {
+                    <tr>
+                        <td><a href="@($"admin/postfaecher/{m.Id}")">@m.Name</a></td>
+                        <td>@m.Address</td>
+                        <td>@m.Department?.Name</td>
+                        <td>
+                            @if (!m.Enabled) { <span class="badge bad">Abholung aus</span> }
+                            @if (m.DryRun) { <span class="badge info">Testmodus</span> }
+                            @if (m.LastRunError is not null) { <span class="badge bad" title="@m.LastRunError">Fehler</span> }
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+        <p><a class="button primary" href="admin/postfaecher/neu">Neues Postfach</a></p>
+    </section>
+
+    <section class="panel">
+        <h2>Bereiche und AD-Gruppen</h2>
+        <p class="hint">
+            Mitglieder einer Gruppe mit Rolle „Lesen“ sehen Übersicht, Protokoll und Regeln der Postfächer des Bereichs.
+            „Regelverwaltung“ darf zusätzlich Regeln und Schalter ändern. Gruppen im Format DOMÄNE\Gruppe.
+        </p>
+        @foreach (var d in _departments)
+        {
+            <div class="department">
+                <h3>
+                    @if (_renameId == d.Id)
+                    {
+                        <input @bind="_renameName" />
+                        <button class="primary" @onclick="() => SaveDepartmentAsync(d.Id, _renameName)">Speichern</button>
+                        <button @onclick="() => _renameId = null">Abbrechen</button>
+                    }
+                    else
+                    {
+                        @d.Name
+                        <span class="muted">(@d.Mailboxes.Count Postfächer)</span>
+                        <button @onclick="() => { _renameId = d.Id; _renameName = d.Name; }">Umbenennen</button>
+                        @if (d.Mailboxes.Count == 0)
+                        {
+                            <button @onclick="() => DeleteDepartmentAsync(d.Id)">Löschen</button>
+                        }
+                    }
+                </h3>
+                <ul>
+                    @foreach (var g in d.Groups.OrderBy(g => g.GroupName))
+                    {
+                        <li>
+                            @g.GroupName – @Display.Role(g.Role)
+                            <button @onclick="() => RemoveGroupAsync(g.Id)">Entfernen</button>
+                        </li>
+                    }
+                </ul>
+                <div class="row">
+                    <input class="grow" placeholder="DOMÄNE\Gruppe" value="@GroupInput(d.Id)" @onchange="e => _groupNames[d.Id] = e.Value?.ToString() ?? string.Empty" />
+                    <select value="@RoleInput(d.Id)" @onchange="e => _groupRoles[d.Id] = Enum.Parse<DepartmentRole>(e.Value?.ToString() ?? nameof(DepartmentRole.Reader))">
+                        <option value="@DepartmentRole.Reader">Lesen</option>
+                        <option value="@DepartmentRole.RuleManager">Regelverwaltung</option>
+                    </select>
+                    <button @onclick="() => AddGroupAsync(d.Id)">Gruppe zuordnen</button>
+                </div>
+            </div>
+        }
+        <div class="row">
+            <input class="grow" placeholder="Name des neuen Bereichs" @bind="_newDepartment" />
+            <button @onclick="() => SaveDepartmentAsync(0, _newDepartment)">Bereich anlegen</button>
+        </div>
+    </section>
+}
+
+@code {
+    private bool _isAdmin;
+    private bool _aiEnabled;
+    private IReadOnlyList<Department> _departments = [];
+    private IReadOnlyList<MailboxEntity> _mailboxes = [];
+    private readonly Dictionary<int, string> _groupNames = [];
+    private readonly Dictionary<int, DepartmentRole> _groupRoles = [];
+    private string _newDepartment = string.Empty;
+    private int? _renameId;
+    private string _renameName = string.Empty;
+    private string? _error;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _isAdmin = (await CurrentUser.GetAsync()).IsAdmin;
+        if (_isAdmin)
+        {
+            await LoadAsync();
+        }
+    }
+
+    private string GroupInput(int departmentId) => _groupNames.GetValueOrDefault(departmentId, string.Empty);
+
+    private DepartmentRole RoleInput(int departmentId) => _groupRoles.GetValueOrDefault(departmentId, DepartmentRole.Reader);
+
+    private async Task LoadAsync()
+    {
+        var access = await CurrentUser.GetAsync();
+        _departments = await AdminService.GetDepartmentsAsync(access, CancellationToken.None);
+        _mailboxes = await AdminService.GetMailboxesAsync(access, CancellationToken.None);
+        _aiEnabled = await AdminService.GetAiEnabledAsync(CancellationToken.None);
+    }
+
+    private Task SetAiAsync(ChangeEventArgs e) =>
+        RunAsync(async access =>
+        {
+            await AdminService.SetAiEnabledAsync(access, e.Value is true, CancellationToken.None);
+            return null;
+        });
+
+    private Task SaveDepartmentAsync(int id, string name) =>
+        RunAsync(async access =>
+        {
+            var error = await AdminService.SaveDepartmentAsync(access, id, name, CancellationToken.None);
+            if (error is null)
+            {
+                _renameId = null;
+                _newDepartment = string.Empty;
+            }
+
+            return error;
+        });
+
+    private Task DeleteDepartmentAsync(int id) =>
+        RunAsync(access => AdminService.DeleteDepartmentAsync(access, id, CancellationToken.None));
+
+    private Task AddGroupAsync(int departmentId) =>
+        RunAsync(async access =>
+        {
+            var error = await AdminService.AddGroupAsync(access, departmentId, GroupInput(departmentId), RoleInput(departmentId), CancellationToken.None);
+            if (error is null)
+            {
+                _groupNames.Remove(departmentId);
+            }
+
+            return error;
+        });
+
+    private Task RemoveGroupAsync(int groupId) =>
+        RunAsync(async access =>
+        {
+            await AdminService.RemoveGroupAsync(access, groupId, CancellationToken.None);
+            return null;
+        });
+
+    private async Task RunAsync(Func<UserAccess, Task<string?>> action)
+    {
+        try
+        {
+            _error = await action(await CurrentUser.GetAsync());
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or KeyNotFoundException)
+        {
+            _error = ex.Message;
+        }
+
+        await LoadAsync();
+    }
+}

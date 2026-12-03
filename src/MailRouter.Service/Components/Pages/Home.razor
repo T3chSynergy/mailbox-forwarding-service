@@ -1,0 +1,70 @@
+@page "/"
+@inject MailboxService MailboxService
+@inject CurrentUser CurrentUser
+
+<PageTitle>Übersicht – MailRouter</PageTitle>
+
+<h1>Übersicht</h1>
+
+@if (_mailboxes is null)
+{
+    <p>Wird geladen …</p>
+}
+else if (_mailboxes.Count == 0)
+{
+    <p>Für deine Bereiche sind noch keine Postfächer eingerichtet.</p>
+}
+else
+{
+    <p class="hint">Zahlen der letzten Tage (so lange, wie das Routing-Protokoll aufbewahrt wird).</p>
+    <div class="cards">
+        @foreach (var m in _mailboxes)
+        {
+            var total = m.StatusCounts.Values.Sum();
+            var catchAll = m.StatusCounts.GetValueOrDefault(RoutingStatus.RedirectedCatchAll);
+            var problems = m.StatusCounts.GetValueOrDefault(RoutingStatus.Failed) + m.StatusCounts.GetValueOrDefault(RoutingStatus.Error)
+                + m.StatusCounts.GetValueOrDefault(RoutingStatus.LoopDetected) + m.StatusCounts.GetValueOrDefault(RoutingStatus.Deferred);
+            <section class="card">
+                <h2><a href="@($"postfaecher/{m.Id}")">@m.Name</a></h2>
+                <p class="muted">@m.Address · Bereich: @m.DepartmentName</p>
+                <p>
+                    @if (!m.Enabled) { <span class="badge bad">Abholung aus</span> }
+                    @if (m.DryRun) { <span class="badge info">Testmodus</span> }
+                    @if (!m.RulesEnabled) { <span class="badge warn">Regelbasis aus</span> }
+                    else if (!m.AiEnabled) { <span class="badge warn">KI aus</span> }
+                </p>
+                <dl>
+                    <dt>Letzter Durchlauf</dt>
+                    <dd>@Display.Time(m.LastRunUtc)</dd>
+                    @if (m.LastRunError is not null)
+                    {
+                        <dt>Fehler</dt>
+                        <dd class="error">@m.LastRunError</dd>
+                    }
+                    <dt>Mails</dt>
+                    <dd>@total</dd>
+                    <dt>davon Auffangregel</dt>
+                    <dd>@catchAll @(total > 0 ? $"({catchAll * 100 / total} %)" : "")</dd>
+                    <dt>Probleme</dt>
+                    <dd class="@(problems > 0 ? "error" : "")">@problems</dd>
+                    <dt>Regeln</dt>
+                    <dd>@m.RuleCount</dd>
+                </dl>
+                <p>
+                    <a href="@($"postfaecher/{m.Id}")">@(m.CanManage ? "Regeln verwalten" : "Regeln ansehen")</a> ·
+                    <a href="@($"protokoll?postfach={m.Id}")">Protokoll</a>
+                </p>
+            </section>
+        }
+    </div>
+}
+
+@code {
+    private IReadOnlyList<MailboxOverview>? _mailboxes;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var access = await CurrentUser.GetAsync();
+        _mailboxes = await MailboxService.GetOverviewAsync(access, CancellationToken.None);
+    }
+}
