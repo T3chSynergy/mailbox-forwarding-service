@@ -1,7 +1,7 @@
 # Prüft jeden Pull Request (und Pushes auf main).
 # Die eigentlichen Prüfungen stehen in .pre-commit-config.yaml und lassen sich
-# lokal genauso ausführen. Für Sprach-spezifische Linter/Tests später einfach
-# weitere Jobs in dieser Datei ergänzen.
+# lokal genauso ausführen. Der Job "dotnet" baut die Lösung, prüft die
+# Formatierung und führt die Tests aus.
 name: PR-Checks
 
 on:
@@ -44,3 +44,30 @@ jobs:
 
       - name: Prüfungen ausführen
         run: pre-commit run --all-files --show-diff-on-failure --color=always
+
+  dotnet:
+    name: Build, Format & Tests (.NET)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Repository auschecken
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: .NET einrichten
+        uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+
+      - name: Pakete wiederherstellen
+        run: dotnet restore MailRouter.slnx
+
+      - name: Bauen
+        run: dotnet build MailRouter.slnx --no-restore --configuration Release
+
+      - name: Formatierung prüfen
+        run: dotnet format MailRouter.slnx --no-restore --verify-no-changes
+
+      - name: Tests
+        run: dotnet test --solution MailRouter.slnx --no-build --configuration Release

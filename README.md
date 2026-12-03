@@ -6,9 +6,9 @@ Funktionspostfächer oder Personen weiterleitet. Über eine Weboberfläche verwa
 die Bereiche die Regeln für ihre Postfächer selbst und sehen, wie jede Mail
 geroutet wurde.
 
-> **Status:** Frühe Planungsphase. Es gibt noch keinen lauffähigen Code. Den
-> Architekturvorschlag, den Umsetzungsplan und die offenen Fragen beschreibt
-> [docs/architektur.md](docs/architektur.md).
+> **Status:** In Entwicklung. Die Regel-Engine mit KI-Schritt steht; Abholung,
+> Umleitung, Windows-Dienst und Weboberfläche folgen. Entscheidungen,
+> Umsetzungsplan und offene Fragen: [docs/architektur.md](docs/architektur.md).
 
 ## Worum geht es?
 
@@ -16,8 +16,11 @@ Viele Anfragen landen in zentralen Funktionspostfächern und müssen von Hand an
 die zuständigen Stellen verteilt werden. Dieser Dienst übernimmt das Verteilen:
 
 - **Abholen per IMAP** aus einem oder mehreren Quellpostfächern.
-- **Weiterleiten nach Regeln**, z. B. nach Absender, Empfänger, Betreff oder
-  Inhalt, an Funktionspostfächer oder Personen.
+- **Umleiten nach Regeln** an Funktionspostfächer oder Personen. Regeln können
+  eine **KI** fragen, z. B. nach dem Nachnamen der antragstellenden Person; eine
+  Zuordnungstabelle legt dann fest, wohin umgeleitet wird (z. B. „K“ →
+  `sachbearbeiter-k@…`). Was keine Regel zuordnen kann, geht an ein
+  Auffangpostfach.
 - **Selbstverwaltung je Bereich.** Jeder Bereich pflegt die Regeln für seine
   eigenen Postfächer in der Weboberfläche, ohne Zugriff auf die anderer Bereiche.
 - **Nachvollziehbarkeit.** Ein Routing-Protokoll zeigt je Mail, welche Regel
@@ -27,8 +30,8 @@ die zuständigen Stellen verteilt werden. Dieser Dienst übernimmt das Verteilen
 
 ```text
 Funktionspostfach            mailbox-forwarding-service                 Ziel
-info@…        ──►  abholen (IMAP) ──► Regeln prüfen ──► senden (SMTP)  ──►  vertrieb@…
-bewerbung@…   ──►        │                                  │          ──►  Person
+antraege@…    ──►  abholen (IMAP) ──► Regeln prüfen ──► umleiten (SMTP) ──►  sachbearbeiter-k@…
+info@…        ──►        │           (KI + Zuordnung)       │          ──►  Auffangpostfach
                          └──── Routing-Protokoll ◄──────────┘
                                        ▲
                           Weboberfläche (Regeln, Protokoll)
@@ -36,9 +39,26 @@ bewerbung@…   ──►        │                                  │       
 
 ## Betrieb
 
-- Läuft als **Windows-Dienst** unter einem eigenen Dienstkonto.
+- Läuft als **Windows-Dienst** unter einem eigenen Dienstkonto, Mailserver ist
+  Exchange On-Premises.
 - Zugangsdaten werden **nicht im Repository** gespeichert (siehe
   [SECURITY.md](SECURITY.md)).
+
+## Entwicklung
+
+Voraussetzung ist das [.NET 10 SDK](https://dotnet.microsoft.com/download).
+
+```bash
+dotnet build MailRouter.slnx
+dotnet test --solution MailRouter.slnx
+dotnet format MailRouter.slnx          # Formatierung nach .editorconfig
+```
+
+| Ordner | Inhalt |
+| --- | --- |
+| `src/MailRouter.Core` | Fachmodell und Regel-Engine, ohne Abhängigkeit zu IMAP, Datenbank oder Web |
+| `src/MailRouter.Infrastructure` | Anbindung an KI (OpenAI-kompatible Schnittstelle), später IMAP, SMTP, Datenbank |
+| `tests/` | Unit-Tests (xUnit v3) |
 
 ## Mitarbeit
 
@@ -52,8 +72,8 @@ pre-commit install          # prüft künftig automatisch vor jedem Commit
 pre-commit run --all-files  # einmalig alle Dateien prüfen
 ```
 
-Sobald die Programmiersprache festgelegt ist, werden Build, Linter und Tests dafür
-in `.pre-commit-config.yaml` bzw. `.github/workflows/pr-checks.yml` ergänzt.
+Zusätzlich baut der CI-Job „Build, Format & Tests (.NET)“ die Lösung, prüft die
+Formatierung und führt alle Tests aus.
 
 ## Lizenz
 
