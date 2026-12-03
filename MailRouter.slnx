@@ -2,6 +2,7 @@
   <Folder Name="/src/">
     <Project Path="src/MailRouter.Core/MailRouter.Core.csproj" />
     <Project Path="src/MailRouter.Infrastructure/MailRouter.Infrastructure.csproj" />
+    <Project Path="src/MailRouter.Service/MailRouter.Service.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/MailRouter.Core.Tests/MailRouter.Core.Tests.csproj" />

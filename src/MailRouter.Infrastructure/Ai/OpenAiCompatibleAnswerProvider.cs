@@ -20,7 +20,8 @@ public sealed class OpenAiCompatibleAnswerProvider(HttpClient httpClient, OpenAi
 
         using var request = new HttpRequestMessage(HttpMethod.Post, options.Endpoint)
         {
-            Content = JsonContent.Create(BuildRequestBody(mail, question)),
+            // Mit fester Länge statt "chunked" senden; nicht jeder Server/Proxy kommt mit chunked Requests zurecht.
+            Content = new StringContent(BuildRequestBody(mail, question).ToJsonString(), System.Text.Encoding.UTF8, "application/json"),
         };
         if (!string.IsNullOrEmpty(options.ApiKey))
         {
@@ -49,7 +50,7 @@ public sealed class OpenAiCompatibleAnswerProvider(HttpClient httpClient, OpenAi
         }
         catch (HttpRequestException ex)
         {
-            throw new AiUnavailableException("KI-Schnittstelle nicht erreichbar.", ex);
+            throw new AiUnavailableException($"KI-Schnittstelle nicht erreichbar: {ex.GetBaseException().Message}", ex);
         }
         catch (JsonException ex)
         {

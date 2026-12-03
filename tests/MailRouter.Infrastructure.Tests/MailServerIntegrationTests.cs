@@ -1,0 +1,179 @@
+using MailKit;
+using MailKit.Net.Imap;
+using MailKit.Net.Smtp;
+using MailKit.Security;
+using MailRouter.Core.Routing;
+using MailRouter.Infrastructure.Configuration;
+using MailRouter.Infrastructure.Mail;
+using MailRouter.Infrastructure.Persistence;
+using MailRouter.Infrastructure.Processing;
+using Microsoft.Extensions.Logging.Abstractions;
+using MimeKit;
+
+namespace MailRouter.Infrastructure.Tests;
+
+/// <summary>
+/// Ende-zu-Ende gegen einen echten Test-Mailserver (GreenMail): zustellen, per IMAP abholen, per SMTP umleiten,
+/// Original löschen. Läuft in der CI immer; lokal nur, wenn <c>MAILROUTER_TEST_MAILSERVER</c> gesetzt ist, z. B.:
+/// <code>
+/// docker run -d -p 3025:3025 -p 3143:3143 -e GREENMAIL_OPTS="-Dgreenmail.setup.test.smtp -Dgreenmail.setup.test.imap
+///   -Dgreenmail.hostname=0.0.0.0 -Dgreenmail.auth.disabled" greenmail/standalone:2.1.5
+/// MAILROUTER_TEST_MAILSERVER=localhost dotnet test --solution MailRouter.slnx
+/// </code>
+/// </summary>
+public sealed class MailServerIntegrationTests : IDisposable
+{
+    private const int SmtpPort = 3025;
+    private const int ImapPort = 3143;
+
+    private readonly string _host;
+    private readonly string _run = Guid.NewGuid().ToString("N")[..8];
+    private readonly InMemoryDb _db = new();
+
+    public MailServerIntegrationTests()
+    {
+        var host = Environment.GetEnvironmentVariable("MAILROUTER_TEST_MAILSERVER");
+        Assert.SkipWhen(string.IsNullOrWhiteSpace(host), "MAILROUTER_TEST_MAILSERVER nicht gesetzt (Test-Mailserver nicht verfügbar).");
+        _host = host!;
+    }
+
+    public void Dispose() => _db.Dispose();
+
+    private string Address(string local) => $"{local}-{_run}@example.org";
+
+    [Theory]
+    [InlineData(DeleteMode.Permanent)]
+    [InlineData(DeleteMode.MoveToDeletedItems)]
+    public async Task DeliversFetchesRedirectsAndDeletes(DeleteMode deleteMode)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var source = Address("antraege");
+        var target = Address("sb-k");
+        var mailbox = TestMails.Mailbox();
+        mailbox.Address = source;
+        mailbox.CatchAllAddress = Address("zentral");
+        mailbox.Rules[0].Mappings[0].Targets[0] = target;
+        mailbox.Imap = new ImapSettings
+        {
+            Host = _host,
+            Port = ImapPort,
+            Security = SecureSocketOptions.None,
+            Username = source,
+            Password = "egal",
+            DeleteMode = deleteMode,
+            DeletedItemsFolder = "Deleted Items",
+        };
+
+        if (deleteMode == DeleteMode.MoveToDeletedItems)
+        {
+            await WithImapAsync(source, async client =>
+                await client.GetFolder(client.PersonalNamespaces[0]).CreateAsync("Deleted Items", true, ct), ct);
+        }
+
+        var original = TestMails.Create($"{_run}@example.com", "Sehr geehrte Damen und Herren, anbei mein Antrag. Karl Krause");
+        original.To.Clear();
+        original.To.Add(MailboxAddress.Parse(source));
+        await SendAsync(original, ct);
+
+        var smtp = new SmtpSettings { Host = _host, Port = SmtpPort, Security = SecureSocketOptions.None };
+        var time = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        var processor = new MailboxProcessor(
+            new ImapMailSourceFactory(new PlainProtector()),
+            new SmtpRedirector(smtp, new PlainProtector(), time),
+            new RoutingEngine(new FakeAi("K", 97)),
+            _db,
+            time,
+            NullLogger<MailboxProcessor>.Instance);
+
+        var result = await processor.ProcessAsync(mailbox, new MailRouterOptions(), ct);
+
+        Assert.Equal(1, result.Fetched);
+        Assert.Equal(1, result.Redirected);
+
+        // Original ist aus dem Posteingang verschwunden …
+        Assert.Equal(0, await CountAsync(source, "INBOX", ct));
+        if (deleteMode == DeleteMode.MoveToDeletedItems)
+        {
+            Assert.Equal(1, await CountAsync(source, "Deleted Items", ct));
+        }
+
+        // … und beim Ziel unverändert angekommen, mit Resent-Kopfzeilen und Hop-Zähler.
+        var redirected = await WaitForSingleMessageAsync(target, ct);
+        Assert.Equal("buerger@example.com", redirected.From.Mailboxes.Single().Address);
+        Assert.Equal(source, redirected.To.Mailboxes.Single().Address);
+        Assert.Equal(original.Subject, redirected.Subject);
+        Assert.Equal($"{_run}@example.com", redirected.MessageId);
+        Assert.Equal(source, redirected.ResentFrom.Mailboxes.Single().Address);
+        Assert.Equal(target, redirected.ResentTo.Mailboxes.Single().Address);
+        Assert.Equal("1", redirected.Headers[LoopGuard.HopHeader]);
+        Assert.Contains("Karl Krause", redirected.TextBody, StringComparison.Ordinal);
+
+        using var db = _db.CreateDbContext();
+        Assert.Equal(RoutingStatus.Redirected, Assert.Single(db.RoutingLog).Status);
+
+        // Zweiter Durchlauf: nichts mehr zu tun.
+        var second = await processor.ProcessAsync(mailbox, new MailRouterOptions(), ct);
+        Assert.Equal(0, second.Fetched);
+    }
+
+    private async Task SendAsync(MimeMessage message, CancellationToken ct)
+    {
+        using var client = new SmtpClient();
+        await client.ConnectAsync(_host, SmtpPort, SecureSocketOptions.None, ct);
+        await client.SendAsync(message, ct);
+        await client.DisconnectAsync(true, ct);
+    }
+
+    private async Task WithImapAsync(string user, Func<ImapClient, Task> action, CancellationToken ct)
+    {
+        using var client = new ImapClient();
+        await client.ConnectAsync(_host, ImapPort, SecureSocketOptions.None, ct);
+        await client.AuthenticateAsync(user, "egal", ct);
+        await action(client);
+        await client.DisconnectAsync(true, ct);
+    }
+
+    private async Task<int> CountAsync(string user, string folderName, CancellationToken ct)
+    {
+        var count = 0;
+        await WithImapAsync(user, async client =>
+        {
+            var folder = await client.GetFolderAsync(folderName, ct);
+            await folder.OpenAsync(FolderAccess.ReadOnly, ct);
+            count = (await folder.SearchAsync(MailKit.Search.SearchQuery.NotDeleted, ct)).Count;
+        }, ct);
+        return count;
+    }
+
+    private async Task<MimeMessage> WaitForSingleMessageAsync(string user, CancellationToken ct)
+    {
+        for (var i = 0; i < 50; i++)
+        {
+            MimeMessage? message = null;
+            await WithImapAsync(user, async client =>
+            {
+                await client.Inbox.OpenAsync(FolderAccess.ReadOnly, ct);
+                if (client.Inbox.Count == 1)
+                {
+                    message = await client.Inbox.GetMessageAsync(0, ct);
+                }
+            }, ct);
+
+            if (message is not null)
+            {
+                return message;
+            }
+
+            await Task.Delay(100, ct);
+        }
+
+        throw new TimeoutException($"Keine Mail bei {user} angekommen.");
+    }
+
+    private sealed class PlainProtector : ISecretProtector
+    {
+        public string Protect(string plainText) => plainText;
+
+        public string Unprotect(string protectedText) => protectedText;
+    }
+}
