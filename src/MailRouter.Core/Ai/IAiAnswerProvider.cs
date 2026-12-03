@@ -14,10 +14,13 @@ public interface IAiAnswerProvider
     Task<AiAnswer> AskAsync(IncomingMail mail, AiQuestion question, CancellationToken cancellationToken);
 }
 
-/// <summary>Antwort der KI. <see cref="Value"/> ist <c>null</c>, wenn keine eindeutige Antwort möglich war.</summary>
-public sealed record AiAnswer(string? Value, string? Reasoning = null)
+/// <summary>
+/// Antwort der KI: festes Ergebnis aus <see cref="AiQuestion.AllowedAnswers"/> und Konfidenz 0–100.
+/// <see cref="Value"/> ist <c>null</c>, wenn keine gültige Antwort möglich war.
+/// </summary>
+public sealed record AiAnswer(string? Value, int Confidence, string? Reasoning = null)
 {
-    public static AiAnswer Unknown(string? reasoning = null) => new(null, reasoning);
+    public static AiAnswer Unknown(string? reasoning = null) => new(null, 0, reasoning);
 
     public bool IsUnknown => string.IsNullOrWhiteSpace(Value);
 }

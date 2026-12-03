@@ -7,11 +7,11 @@ namespace MailRouter.Core.Model;
 /// Eine Regel besteht aus
 /// <list type="number">
 /// <item>optionalen <see cref="Conditions"/> als Vorfilter (z. B. Absender-Domain), die ohne KI geprüft werden, und</item>
-/// <item>entweder festen <see cref="Targets"/> oder einer <see cref="AiQuestion"/>, deren Antwort über die
-/// <see cref="Mappings"/> deterministisch auf ein Ziel abgebildet wird.</item>
+/// <item>entweder festen <see cref="Targets"/> oder einer <see cref="AiQuestion"/>, deren Antwort (festes Ergebnis
+/// plus Konfidenz) über die <see cref="Mappings"/> deterministisch auf ein Ziel abgebildet wird.</item>
 /// </list>
-/// Liefert die KI keine eindeutige Antwort oder passt keine Zuordnung, gilt die Regel als nicht getroffen
-/// und die nächste Regel wird geprüft. Am Ende greift die Auffangregel des Postfachs.
+/// Liefert die KI keine Antwort, liegt die Konfidenz unter <see cref="MinConfidence"/> oder passt keine Zuordnung,
+/// gilt die Regel als nicht getroffen und die nächste Regel wird geprüft. Am Ende greift die Auffangregel.
 /// </remarks>
 public sealed class RoutingRule
 {
@@ -31,6 +31,11 @@ public sealed class RoutingRule
     public List<string> Targets { get; } = [];
 
     public AiQuestion? AiQuestion { get; set; }
+
+    /// <summary>
+    /// Mindest-Konfidenz der KI-Antwort (0–100). Liegt die Konfidenz darunter, gilt die Regel als nicht getroffen.
+    /// </summary>
+    public int MinConfidence { get; set; } = 80;
 
     /// <summary>Zuordnung der KI-Antwort zu Zielen, die erste passende Zuordnung gewinnt.</summary>
     public List<AnswerMapping> Mappings { get; } = [];

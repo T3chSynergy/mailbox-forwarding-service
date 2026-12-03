@@ -26,8 +26,11 @@ public sealed record RoutingDecision
 
     public string? RuleName { get; init; }
 
-    /// <summary>Antwort der KI bei der getroffenen Regel (z. B. "Krause"), für das Protokoll.</summary>
+    /// <summary>Antwort der KI bei der getroffenen Regel (z. B. "K"), für das Protokoll.</summary>
     public string? AiAnswer { get; init; }
+
+    /// <summary>Konfidenz der KI-Antwort (0–100) bei der getroffenen Regel.</summary>
+    public int? AiConfidence { get; init; }
 
     /// <summary>Kurzbeschreibung je geprüfter Regel, z. B. "Regel 'Anträge': KI-Antwort 'Müller' → keine Zuordnung".</summary>
     public IReadOnlyList<string> Trace { get; init; } = [];

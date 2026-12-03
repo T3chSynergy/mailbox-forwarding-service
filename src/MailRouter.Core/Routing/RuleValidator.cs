@@ -74,6 +74,11 @@ public sealed class RuleValidator(IEnumerable<string> allowedTargetDomains)
             errors.Add("Bei einer Auswahl müssen mindestens zwei Antwortmöglichkeiten angegeben werden.");
         }
 
+        if (rule.MinConfidence is < 0 or > 100)
+        {
+            errors.Add("Die Mindest-Konfidenz muss zwischen 0 und 100 liegen.");
+        }
+
         if (rule.Targets.Count > 0)
         {
             errors.Add("Eine KI-Regel leitet über Zuordnungen um, feste Ziele sind hier nicht erlaubt.");
@@ -91,16 +96,16 @@ public sealed class RuleValidator(IEnumerable<string> allowedTargetDomains)
                 errors.Add($"Zuordnung '{mapping.Value}' hat kein Ziel.");
             }
 
-            if (mapping.MatchKind == AnswerMatchKind.LetterRange)
+            try
             {
-                try
+                if (question.AllowedAnswers.Count > 0 && !question.AllowedAnswers.Any(a => AnswerMatcher.Matches(mapping, a)))
                 {
-                    AnswerMatcher.Matches(mapping, "A");
+                    errors.Add($"Zuordnung '{mapping.Value}' kann nie greifen, weil die KI nur {string.Join(", ", question.AllowedAnswers)} antworten darf.");
                 }
-                catch (FormatException ex)
-                {
-                    errors.Add(ex.Message);
-                }
+            }
+            catch (FormatException ex)
+            {
+                errors.Add(ex.Message);
             }
 
             ValidateTargets(mapping.Targets, mailbox, errors);

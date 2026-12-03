@@ -17,10 +17,11 @@ die zuständigen Stellen verteilt werden. Dieser Dienst übernimmt das Verteilen
 
 - **Abholen per IMAP** aus einem oder mehreren Quellpostfächern.
 - **Umleiten nach Regeln** an Funktionspostfächer oder Personen. Regeln können
-  eine **KI** fragen, z. B. nach dem Nachnamen der antragstellenden Person; eine
-  Zuordnungstabelle legt dann fest, wohin umgeleitet wird (z. B. „K“ →
-  `sachbearbeiter-k@…`). Was keine Regel zuordnen kann, geht an ein
-  Auffangpostfach.
+  eine **KI** (internes Open WebUI) zum Mailtext befragen, z. B. nach dem
+  Anfangsbuchstaben des Nachnamens der antragstellenden Person. Die KI liefert
+  ein festes Ergebnis mit Konfidenzwert, die Regel leitet darauf basierend um
+  (z. B. „K“ ab 80 % → `sachbearbeiter-k@…`). Was keine Regel zuordnen kann, geht
+  an ein Auffangpostfach. Die KI ist abschaltbar.
 - **Selbstverwaltung je Bereich.** Jeder Bereich pflegt die Regeln für seine
   eigenen Postfächer in der Weboberfläche, ohne Zugriff auf die anderer Bereiche.
 - **Nachvollziehbarkeit.** Ein Routing-Protokoll zeigt je Mail, welche Regel
@@ -57,7 +58,7 @@ dotnet format MailRouter.slnx          # Formatierung nach .editorconfig
 | Ordner | Inhalt |
 | --- | --- |
 | `src/MailRouter.Core` | Fachmodell und Regel-Engine, ohne Abhängigkeit zu IMAP, Datenbank oder Web |
-| `src/MailRouter.Infrastructure` | Anbindung an KI (OpenAI-kompatible Schnittstelle), später IMAP, SMTP, Datenbank |
+| `src/MailRouter.Infrastructure` | Anbindung an die KI (Open WebUI bzw. OpenAI-kompatible Schnittstelle), später IMAP, SMTP, Datenbank |
 | `tests/` | Unit-Tests (xUnit v3) |
 
 ## Mitarbeit

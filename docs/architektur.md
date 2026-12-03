@@ -10,9 +10,10 @@
 Ein Windows-Dienst holt E-Mails per IMAP aus einem oder mehreren
 **Quellpostfächern** (Funktionspostfächern) ab und leitet sie anhand einer
 **Regelbasis** an zuständige Funktionspostfächer oder Personen um. Die Regeln
-werden überwiegend von einer **KI** ausgewertet, z. B. „Ermittle den Nachnamen
-der antragstellenden Person“; das Ergebnis wird dann **ohne KI** einem Ziel
-zugeordnet, z. B. „K“ → `sachbearbeiter-k@…`. Über eine **Weboberfläche**
+werden überwiegend von einer **KI** ausgewertet, z. B. „Mit welchem Buchstaben
+beginnt der Nachname der antragstellenden Person?“. Die KI liefert dazu nur ein
+**festes Ergebnis mit Konfidenzwert**; die Regel ordnet es dann **ohne KI** einem
+Ziel zu, z. B. „K“ ab 80 % Konfidenz → `sachbearbeiter-k@…`. Über eine **Weboberfläche**
 verwalten die einzelnen **Bereiche** die Regeln für *ihre* Postfächer selbst und
 sehen im **Routing-Protokoll**, wie Mails geroutet wurden.
 
@@ -26,7 +27,10 @@ sehen im **Routing-Protokoll**, wie Mails geroutet wurden.
 | Regelauswertung | **Regelbasis, die erste passende Regel gewinnt.** |
 | Keine Regel passt | **Auffangregel**: Umleitung an ein festgelegtes Funktionspostfach je Quellpostfach. |
 | Original im Quellpostfach | Wird **gelöscht, wenn es umgeleitet wurde**, sonst bleibt es liegen. |
-| Regelkriterien | Überwiegend **KI-gestützt**, ergänzt um einfache Bedingungen (Absender, Betreff …). |
+| Regelkriterien | Überwiegend **KI-gestützt**: Die KI liefert ein **festes Ergebnis** (Buchstabe, Auswahl oder Ja/Nein) und einen **Konfidenzwert**, die Regel entscheidet darauf basierend. Ergänzend einfache Bedingungen (Absender, Betreff …). |
+| KI | Internes Sprachmodell über **Open WebUI** |
+| An die KI geht | **Nur der Mailtext.** Anlagen werden nicht ausgewertet (Datenschutz und Performance), auch Absender und Betreff gehen nicht an die KI. |
+| KI ausschaltbar | **Global und je Quellpostfach.** Ist die KI aus, werden KI-Regeln übersprungen und die Mails gehen an die Auffangregel. |
 | Anmeldung Weboberfläche | **Windows-Anmeldung (Active Directory)**, Rollen über AD-Gruppen |
 | Datenbank | **SQLite** (eine Datei, kein Server). Über Entity Framework Core später auf SQL Server umstellbar. |
 | Mengengerüst | ca. **1.000 Mails pro Tag**, Umleitung innerhalb von **15 Minuten** reicht |
@@ -37,7 +41,7 @@ sehen im **Routing-Protokoll**, wie Mails geroutet wurden.
 | Baustein | Wahl |
 | --- | --- |
 | IMAP / SMTP | **MailKit** |
-| KI | Beliebiges Sprachmodell mit **OpenAI-kompatibler Schnittstelle** (z. B. Open WebUI, Ollama, vLLM, Azure OpenAI). Endpunkt, Modell und Schlüssel sind Konfiguration. |
+| KI | Internes **Open WebUI** über dessen OpenAI-kompatible Schnittstelle (`/api/chat/completions`). Endpunkt, Modell und API-Schlüssel sind Konfiguration; jede andere OpenAI-kompatible Schnittstelle funktioniert ebenso. |
 | Weboberfläche | **ASP.NET Core mit Blazor Server**, Windows-Anmeldung (Negotiate) |
 | Datenbank | **SQLite** mit Entity Framework Core |
 | Tests | xUnit v3; für IMAP/SMTP ein Test-Mailserver im Container (z. B. GreenMail) |
@@ -89,36 +93,53 @@ Eine Regel besteht aus:
 
 ### KI-Regeln
 
-Die KI beantwortet **nur eine Frage**, z. B. „Wie lautet der Nachname der
-antragstellenden Person?“. Welches Ziel daraus folgt, entscheidet eine
-**Zuordnungstabelle ohne KI**. So bleibt nachvollziehbar und steuerbar, wohin
-umgeleitet wird, und die KI kann keine beliebigen Adressen wählen.
+Die KI beantwortet **nur eine Frage** zum **Mailtext** und muss mit einem
+**festen Ergebnis** aus einer vorgegebenen Menge antworten, zusammen mit einem
+**Konfidenzwert von 0 bis 100**. Welches Ziel daraus folgt, entscheidet die Regel
+**ohne KI** über eine Zuordnungstabelle. So bleibt nachvollziehbar und steuerbar,
+wohin umgeleitet wird, und die KI kann keine beliebigen Adressen wählen.
 
-| Antworttyp | Beispiel-Frage | Beispiel-Zuordnungen |
-| --- | --- | --- |
-| **Text** | Nachname der antragstellenden Person? | Buchstabenbereich `A-C` → sb-a-c@…, beginnt mit `Sch` → sb-sch@…, beginnt mit `K` → sb-k@… |
-| **Auswahl** | Worum geht es? (Antrag / Beschwerde / Rechnung) | ist gleich `Rechnung` → buchhaltung@… |
-| **Ja/Nein** | Enthält die Mail eine Rechnung? | ist gleich `Ja` → buchhaltung@… |
+| Antworttyp | Erlaubte Ergebnisse | Beispiel-Frage | Beispiel-Zuordnungen |
+| --- | --- | --- | --- |
+| **Buchstabe** | A–Z | Mit welchem Buchstaben beginnt der Nachname der antragstellenden Person? | Bereich `A-C` → sb-a-c@…, `K` → sachbearbeiter-k@… |
+| **Ja/Nein** (Kennzeichen) | Ja, Nein | Enthält die Mail eine Rechnung? | `Ja` → buchhaltung@… |
+| **Auswahl** | frei festgelegte Liste | Worum geht es? (Antrag / Beschwerde / Sonstiges) | `Beschwerde` → beschwerden@… |
 
-Zuordnungen werden ebenfalls der Reihe nach geprüft (also `Sch` vor `S`
-eintragen). Groß-/Kleinschreibung spielt keine Rolle, Umlaute zählen als
-Grundbuchstabe (Ö → O, ß → SS).
+Jede KI-Regel hat eine **Mindest-Konfidenz** (Standard 80). Die Regel gilt als
+**nicht getroffen** (weiter mit der nächsten Regel bzw. der Auffangregel), wenn
 
-Die Regel gilt als **nicht getroffen** (weiter mit der nächsten Regel bzw. der
-Auffangregel), wenn
-
-- die KI keine eindeutige Antwort findet,
-- die Antwort bei „Auswahl“ bzw. „Ja/Nein“ keine erlaubte Möglichkeit ist oder
-- keine Zuordnung zur Antwort passt.
+- die KI keine Antwort findet oder etwas außerhalb der erlaubten Ergebnisse
+  antwortet,
+- die Konfidenz unter der Mindest-Konfidenz liegt oder
+- keine Zuordnung zum Ergebnis passt.
 
 Ist die **KI nicht erreichbar**, wird die Mail **nicht** an die Auffangregel
 gegeben, sondern bleibt liegen und wird beim nächsten Durchlauf erneut geprüft.
-Sonst würde ein KI-Ausfall alle Mails ins Auffangpostfach schieben.
+Sonst würde ein Ausfall alle Mails ins Auffangpostfach schieben. Wer bewusst
+ohne KI arbeiten will, **schaltet sie aus** (global oder je Postfach); dann
+gehen die Mails sofort an die Auffangregel.
 
-Die KI bekommt Absender, Betreff, Namen der Anhänge und den Mailtext (gekürzt
-auf 8.000 Zeichen). Der Mailtext wird ausdrücklich als Daten gekennzeichnet; da
-die KI nur aus der Zuordnungstabelle auswählen kann, führt eine manipulierte
-Mail schlimmstenfalls zu einer Umleitung an ein anderes Ziel desselben Bereichs.
+Technisch fordert der Dienst die Antwort als JSON mit festem Schema an
+(`antwort` aus der erlaubten Liste, `konfidenz` 0–100, kurze `begruendung`),
+Temperatur 0. Antworten außerhalb der Liste werden verworfen. Der Mailtext wird
+auf 8.000 Zeichen gekürzt und ausdrücklich als Daten gekennzeichnet; da die KI
+nur aus festen Ergebnissen wählen kann, führt eine manipulierte Mail
+schlimmstenfalls zu einer Umleitung an ein anderes Ziel desselben Bereichs.
+
+Beispielkonfiguration für Open WebUI (der API-Schlüssel kommt aus den
+Einstellungen eines eigenen Dienstkontos in Open WebUI und wird verschlüsselt
+gespeichert, nie im Repository):
+
+```json
+{
+  "Ai": {
+    "Enabled": true,
+    "Endpoint": "https://openwebui.intern.example/api/chat/completions",
+    "Model": "<Modell-ID aus Open WebUI>",
+    "MaxBodyCharacters": 8000
+  }
+}
+```
 
 ## Ablauf der Umleitung
 
@@ -178,9 +199,10 @@ Seiten:
 - **Regeln:** Regelbasis je Postfach mit Reihenfolge, Editor für Vorfilter,
   KI-Frage und Zuordnungstabelle, Regeltest.
 - **Routing-Protokoll:** Zeitpunkt, Postfach, Absender, Betreff, getroffene
-  Regel, KI-Antwort, Ziel, Status; filterbar.
-- **Administration:** Bereiche, AD-Gruppen, Quellpostfächer, KI-Anbindung,
-  Systemstatus.
+  Regel, KI-Ergebnis mit Konfidenz, Ziel, Status; filterbar. Zu jeder Mail ist
+  sichtbar, welche Regeln geprüft wurden und warum sie (nicht) gegriffen haben.
+- **Administration:** Bereiche, AD-Gruppen, Quellpostfächer, KI-Anbindung und
+  KI-Schalter, Systemstatus.
 
 ## Betrieb und Sicherheit
 
@@ -199,7 +221,7 @@ Seiten:
 | Phase | Inhalt | Stand |
 | --- | --- | --- |
 | 0 | Repository umstellen, .NET-Lösung, Build/Format/Tests in CI | ✓ erledigt |
-| 1 | Fachmodell, Regel-Engine mit Vorfilter, KI-Frage und Zuordnungstabelle, Schleifenschutz, Regelprüfung; KI-Anbindung (OpenAI-kompatibel) | ✓ erledigt |
+| 1 | Fachmodell, Regel-Engine mit Vorfilter, KI-Frage (festes Ergebnis + Konfidenz) und Zuordnungstabelle, KI-Schalter, Schleifenschutz, Regelprüfung; KI-Anbindung (Open WebUI) | ✓ erledigt |
 | 2 | IMAP-Abholung, Umleitung per SMTP, Löschen, Wiederholversuche, Routing-Protokoll (SQLite), Testmodus; Integrationstests gegen Test-Mailserver | als Nächstes |
 | 3 | Windows-Dienst und Weboberfläche: Anmeldung, Bereiche/Rollen, Regel-Editor, Regeltest, Routing-Protokoll | |
 | 4 | Administration in der Oberfläche, Änderungsprotokoll, automatische Bereinigung | |
@@ -207,18 +229,10 @@ Seiten:
 
 ## Offene Fragen
 
-1. **Welche KI?** Welches Sprachmodell soll die Mails lesen, und wo läuft es?
-   Da Anträge personenbezogene Daten enthalten, ist ein **intern betriebenes
-   Modell** (z. B. über euer Open WebUI oder Ollama) naheliegend. Technisch geht
-   jede OpenAI-kompatible Schnittstelle.
-2. **Anhänge:** Steht der Name der antragstellenden Person oft nur in einem
-   angehängten PDF (Antragsformular)? Dann muss der Text aus PDFs mit an die KI
-   gehen; bei gescannten PDFs bräuchte es zusätzlich Texterkennung (OCR).
-3. **Buchstabenverteilung:** Gibt es Sonderfälle wie „Sch“ oder „St“ als eigene
-   Bereiche, und zählen Umlaute zum Grundbuchstaben (Ö wie O)? Beides ist
-   vorbereitet.
-4. **Löschen:** Reicht es, das Original in „Gelöschte Elemente“ zu verschieben,
+1. **Löschen:** Reicht es, das Original in „Gelöschte Elemente“ zu verschieben,
    oder soll es endgültig gelöscht werden?
-5. **Erlaubte Ziel-Domains:** Nur die eigene Domain, oder auch externe Adressen?
-6. **AD-Gruppen:** Gibt es schon Gruppen je Bereich, die für die Rollen genutzt
+2. **Erlaubte Ziel-Domains:** Nur die eigene Domain, oder auch externe Adressen?
+3. **AD-Gruppen:** Gibt es schon Gruppen je Bereich, die für die Rollen genutzt
    werden können?
+4. **Sonderfälle bei Buchstaben** wie „Sch“ oder „St“ als eigene Zuständigkeit?
+   Das ginge mit dem Antworttyp „Auswahl“ (A, B, …, Sch, St, …, Z).

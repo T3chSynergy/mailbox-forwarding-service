@@ -90,10 +90,15 @@ public sealed class OpenAiCompatibleAnswerProvider(HttpClient httpClient, OpenAi
                     {
                         ["type"] = "object",
                         ["additionalProperties"] = false,
-                        ["required"] = new JsonArray("antwort", "begruendung"),
+                        ["required"] = new JsonArray("antwort", "konfidenz", "begruendung"),
                         ["properties"] = new JsonObject
                         {
-                            ["antwort"] = new JsonObject { ["type"] = new JsonArray("string", "null") },
+                            ["antwort"] = new JsonObject
+                            {
+                                ["type"] = new JsonArray("string", "null"),
+                                ["enum"] = new JsonArray([.. question.AllowedAnswers.Select(a => (JsonNode?)JsonValue.Create(a)), null]),
+                            },
+                            ["konfidenz"] = new JsonObject { ["type"] = "integer", ["minimum"] = 0, ["maximum"] = 100 },
                             ["begruendung"] = new JsonObject { ["type"] = "string" },
                         },
                     },
@@ -136,21 +141,45 @@ public sealed class OpenAiCompatibleAnswerProvider(HttpClient httpClient, OpenAi
             return AiAnswer.Unknown(reasoning);
         }
 
-        return question.AnswerType switch
+        var option = question.AllowedAnswers.FirstOrDefault(o => AnswerNormalizer.Normalize(o) == AnswerNormalizer.Normalize(value));
+        if (option is null)
         {
-            AiAnswerType.Choice => MatchOption(value, question.Options, reasoning),
-            AiAnswerType.YesNo => MatchOption(value, ["Ja", "Nein"], reasoning),
-            _ => new AiAnswer(value, reasoning),
-        };
+            return AiAnswer.Unknown($"KI-Antwort '{value}' ist keine erlaubte Antwort.");
+        }
+
+        return new AiAnswer(option, ReadConfidence(node?["konfidenz"]), reasoning);
     }
 
-    private static AiAnswer MatchOption(string value, IEnumerable<string> options, string? reasoning)
+    /// <summary>Konfidenz 0–100; fehlt sie oder ist sie ungültig, gilt 0 (Regel greift dann nicht).</summary>
+    private static int ReadConfidence(JsonNode? node)
     {
-        var normalized = AnswerNormalizer.Normalize(value);
-        var option = options.FirstOrDefault(o => AnswerNormalizer.Normalize(o) == normalized);
-        return option is null
-            ? AiAnswer.Unknown($"KI-Antwort '{value}' ist keine erlaubte Möglichkeit.")
-            : new AiAnswer(option, reasoning);
+        if (node is not JsonValue value)
+        {
+            return 0;
+        }
+
+        double confidence;
+        if (value.TryGetValue<double>(out var d))
+        {
+            confidence = d;
+        }
+        else if (value.TryGetValue<string>(out var s)
+            && double.TryParse(s.Trim().TrimEnd('%'), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var parsed))
+        {
+            confidence = parsed;
+        }
+        else
+        {
+            return 0;
+        }
+
+        // Manche Modelle antworten mit 0–1 statt 0–100.
+        if (confidence is > 0 and < 1)
+        {
+            confidence *= 100;
+        }
+
+        return (int)Math.Round(Math.Clamp(confidence, 0, 100));
     }
 
     private static string? ExtractJsonObject(string content)

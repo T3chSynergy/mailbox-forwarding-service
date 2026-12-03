@@ -7,11 +7,16 @@ namespace MailRouter.Core.Routing;
 /// Prüft die Regelbasis eines Quellpostfachs gegen eine Mail. Die erste passende Regel gewinnt,
 /// passt keine, greift die Auffangregel.
 /// </summary>
+/// <remarks>
+/// Ist die KI ausgeschaltet (global über <c>aiEnabled</c> oder je Postfach über <see cref="SourceMailbox.AiEnabled"/>),
+/// werden KI-Regeln übersprungen; Mails, die keine Regel ohne KI trifft, gehen an die Auffangregel.
+/// </remarks>
 public sealed class RoutingEngine(IAiAnswerProvider aiAnswerProvider)
 {
     public async Task<RoutingDecision> DecideAsync(
         SourceMailbox mailbox,
         IncomingMail mail,
+        bool aiEnabled = true,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(mailbox);
@@ -32,6 +37,12 @@ public sealed class RoutingEngine(IAiAnswerProvider aiAnswerProvider)
         }
 
         var trace = new List<string>();
+        var useAi = aiEnabled && mailbox.AiEnabled;
+        if (!useAi)
+        {
+            trace.Add("KI ist ausgeschaltet, KI-Regeln werden übersprungen.");
+        }
+
         foreach (var rule in mailbox.Rules.Where(r => r.Enabled).OrderBy(r => r.Order))
         {
             if (!ConditionEvaluator.Matches(rule, mail))
@@ -59,6 +70,11 @@ public sealed class RoutingEngine(IAiAnswerProvider aiAnswerProvider)
                 };
             }
 
+            if (!useAi)
+            {
+                continue;
+            }
+
             AiAnswer answer;
             try
             {
@@ -72,24 +88,31 @@ public sealed class RoutingEngine(IAiAnswerProvider aiAnswerProvider)
 
             if (answer.IsUnknown)
             {
-                trace.Add($"Regel '{rule.Name}': KI konnte keine eindeutige Antwort finden.");
+                trace.Add($"Regel '{rule.Name}': KI lieferte keine gültige Antwort.");
+                continue;
+            }
+
+            if (answer.Confidence < rule.MinConfidence)
+            {
+                trace.Add($"Regel '{rule.Name}': KI-Antwort '{answer.Value}' mit Konfidenz {answer.Confidence} unter Mindestwert {rule.MinConfidence}.");
                 continue;
             }
 
             var mapping = AnswerMatcher.FindMapping(rule.Mappings, answer.Value!);
             if (mapping is null || mapping.Targets.Count == 0)
             {
-                trace.Add($"Regel '{rule.Name}': KI-Antwort '{answer.Value}' → keine Zuordnung.");
+                trace.Add($"Regel '{rule.Name}': KI-Antwort '{answer.Value}' (Konfidenz {answer.Confidence}) → keine Zuordnung.");
                 continue;
             }
 
-            trace.Add($"Regel '{rule.Name}': KI-Antwort '{answer.Value}' → Zuordnung '{mapping.Value}'.");
+            trace.Add($"Regel '{rule.Name}': KI-Antwort '{answer.Value}' (Konfidenz {answer.Confidence}) → Zuordnung '{mapping.Value}'.");
             return new RoutingDecision
             {
                 Outcome = RoutingOutcome.RuleMatched,
                 RuleId = rule.Id,
                 RuleName = rule.Name,
                 AiAnswer = answer.Value,
+                AiConfidence = answer.Confidence,
                 Targets = [.. mapping.Targets],
                 Trace = trace,
             };

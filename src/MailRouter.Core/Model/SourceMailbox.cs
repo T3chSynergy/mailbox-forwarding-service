@@ -22,6 +22,12 @@ public sealed class SourceMailbox
     public bool DryRun { get; set; }
 
     /// <summary>
+    /// KI-Regeln für dieses Postfach aktiv. Ist die KI aus, werden KI-Regeln übersprungen und die Mails landen
+    /// in der Auffangregel.
+    /// </summary>
+    public bool AiEnabled { get; set; } = true;
+
+    /// <summary>
     /// Ziel der Auffangregel: alle Mails, die keine Regel zuordnen kann.
     /// </summary>
     public required string CatchAllAddress { get; set; }

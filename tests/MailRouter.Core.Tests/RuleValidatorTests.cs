@@ -79,4 +79,32 @@ public sealed class RuleValidatorTests
 
         Assert.Contains(_validator.Validate(rule, Mailbox), e => e.Contains("regulärer Ausdruck", StringComparison.Ordinal));
     }
+
+    [Fact]
+    public void MappingThatCanNeverMatch_IsRejected()
+    {
+        var rule = new RoutingRule
+        {
+            Name = "Flag",
+            AiQuestion = new AiQuestion { Prompt = "Rechnung?", AnswerType = AiAnswerType.YesNo },
+        };
+        var mapping = new AnswerMapping { MatchKind = AnswerMatchKind.Equals, Value = "Vielleicht" };
+        mapping.Targets.Add("sb@example.org");
+        rule.Mappings.Add(mapping);
+
+        Assert.Contains(_validator.Validate(rule, Mailbox), e => e.Contains("kann nie greifen", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(101)]
+    public void MinConfidenceOutOfRange_IsRejected(int minConfidence)
+    {
+        var rule = new RoutingRule { Name = "KI", MinConfidence = minConfidence, AiQuestion = new AiQuestion { Prompt = "Buchstabe?" } };
+        var mapping = new AnswerMapping { MatchKind = AnswerMatchKind.Equals, Value = "K" };
+        mapping.Targets.Add("sb@example.org");
+        rule.Mappings.Add(mapping);
+
+        Assert.Contains(_validator.Validate(rule, Mailbox), e => e.Contains("Mindest-Konfidenz", StringComparison.Ordinal));
+    }
 }
