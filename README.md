@@ -6,9 +6,12 @@ Funktionspostfächer oder Personen weiterleitet. Über eine Weboberfläche verwa
 die Bereiche die Regeln für ihre Postfächer selbst und sehen, wie jede Mail
 geroutet wurde.
 
-> **Status:** In Entwicklung. Die Regel-Engine mit KI-Schritt steht; Abholung,
-> Umleitung, Windows-Dienst und Weboberfläche folgen. Entscheidungen,
-> Umsetzungsplan und offene Fragen: [docs/architektur.md](docs/architektur.md).
+> **Status:** In Entwicklung. Der Windows-Dienst holt ab, wertet Regeln (mit
+> KI) aus, leitet um, löscht das Original und schreibt das Routing-Protokoll.
+> Postfächer und Regeln stehen vorerst in `appsettings.json`; die Weboberfläche
+> folgt. Entscheidungen, Umsetzungsplan und offene Fragen:
+> [docs/architektur.md](docs/architektur.md), Einrichtung:
+> [docs/betrieb.md](docs/betrieb.md).
 
 ## Worum geht es?
 
@@ -42,8 +45,12 @@ info@…        ──►        │           (KI + Zuordnung)       │       
 
 - Läuft als **Windows-Dienst** unter einem eigenen Dienstkonto, Mailserver ist
   Exchange On-Premises.
-- Zugangsdaten werden **nicht im Repository** gespeichert (siehe
-  [SECURITY.md](SECURITY.md)).
+- Alle 5 Minuten werden die Quellpostfächer abgefragt; Postfächer und Regeln
+  stehen vorerst in `appsettings.json` und werden ohne Neustart übernommen.
+- Zugangsdaten werden **nicht im Repository** gespeichert, auf dem Server per
+  DPAPI verschlüsselt (siehe [SECURITY.md](SECURITY.md)).
+- Einrichtung, Exchange-Voraussetzungen und Konfiguration:
+  [docs/betrieb.md](docs/betrieb.md).
 
 ## Entwicklung
 
@@ -55,11 +62,25 @@ dotnet test --solution MailRouter.slnx
 dotnet format MailRouter.slnx          # Formatierung nach .editorconfig
 ```
 
+Die Ende-zu-Ende-Tests (zustellen, per IMAP abholen, per SMTP umleiten,
+löschen) brauchen einen Test-Mailserver. In der CI läuft er automatisch; lokal:
+
+```bash
+docker run -d -p 3025:3025 -p 3143:3143 \
+  -e GREENMAIL_OPTS="-Dgreenmail.setup.test.smtp -Dgreenmail.setup.test.imap -Dgreenmail.hostname=0.0.0.0 -Dgreenmail.auth.disabled" \
+  greenmail/standalone:2.1.5
+MAILROUTER_TEST_MAILSERVER=localhost dotnet test --solution MailRouter.slnx
+```
+
+Ohne `MAILROUTER_TEST_MAILSERVER` werden nur diese Tests übersprungen.
+
 | Ordner | Inhalt |
 | --- | --- |
 | `src/MailRouter.Core` | Fachmodell und Regel-Engine, ohne Abhängigkeit zu IMAP, Datenbank oder Web |
-| `src/MailRouter.Infrastructure` | Anbindung an die KI (Open WebUI bzw. OpenAI-kompatible Schnittstelle), später IMAP, SMTP, Datenbank |
-| `tests/` | Unit-Tests (xUnit v3) |
+| `src/MailRouter.Infrastructure` | KI-Anbindung (Open WebUI), IMAP-Abholung, SMTP-Umleitung, Verarbeitung je Postfach, Datenbank (SQLite, EF Core) |
+| `src/MailRouter.Service` | Windows-Dienst: Abrufschleife, Konfiguration, Verschlüsselung von Zugangsdaten |
+| `tests/` | Unit- und Ende-zu-Ende-Tests (xUnit v3) |
+| `deploy/` | Installationsskript für den Windows-Dienst |
 
 ## Mitarbeit
 

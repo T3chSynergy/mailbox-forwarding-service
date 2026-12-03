@@ -31,3 +31,7 @@ dotnet_diagnostic.CA1707.severity = none
 
 [*.{csproj,props,targets,slnx}]
 indent_size = 2
+
+# Von EF Core erzeugte Migrationen nicht formatieren/analysieren
+[src/MailRouter.Infrastructure/Persistence/Migrations/*.cs]
+generated_code = true

@@ -1,8 +1,9 @@
 # Architektur und Umsetzungsplan
 
 > **Status:** Grundsatzentscheidungen sind getroffen (siehe
-> [Entscheidungen](#entscheidungen)). Die Regel-Engine mit KI-Schritt ist
-> umgesetzt; Abholung, Umleitung und Weboberfläche folgen. Noch offen sind die
+> [Entscheidungen](#entscheidungen)). Regel-Engine mit KI-Schritt, Abholung,
+> Umleitung, Löschen, Routing-Protokoll und Windows-Dienst sind umgesetzt; die
+> Weboberfläche folgt. Noch offen sind die
 > Punkte unter [Offene Fragen](#offene-fragen).
 
 ## Ziel
@@ -68,14 +69,14 @@ geschnitten, dass sich beides später trennen lässt.
 
 ```text
 src/
-  MailRouter.Core/            Fachmodell und Regel-Engine (keine Abhängigkeit zu IMAP, DB, Web)   ✓
-  MailRouter.Infrastructure/  KI-Anbindung ✓, IMAP-Abholung, SMTP-Umleitung, EF Core
-  MailRouter.Service/         Host: Windows-Dienst mit Hintergrund-Worker und Weboberfläche
+  MailRouter.Core/            Fachmodell und Regel-Engine (keine Abhängigkeit zu IMAP, DB, Web)    ✓
+  MailRouter.Infrastructure/  KI-Anbindung, IMAP-Abholung, SMTP-Umleitung, Verarbeitung, EF Core  ✓
+  MailRouter.Service/         Host: Windows-Dienst mit Abrufschleife ✓, später Weboberfläche
 tests/
-  MailRouter.Core.Tests/                                                                       ✓
-  MailRouter.Infrastructure.Tests/                                                             ✓
+  MailRouter.Core.Tests/                                                                        ✓
+  MailRouter.Infrastructure.Tests/   inkl. Ende-zu-Ende gegen Test-Mailserver                   ✓
 deploy/
-  Install-MailRouter.ps1      Dienst einrichten/aktualisieren
+  Install-MailRouter.ps1      Dienst einrichten/aktualisieren                                   ✓
 ```
 
 ## Regeln
@@ -148,8 +149,8 @@ gespeichert, nie im Repository):
 
 1. Alle **5 Minuten** werden die aktiven Quellpostfächer per IMAP abgefragt
    (1.000 Mails pro Tag, 15 Minuten Toleranz; IMAP IDLE ist nicht nötig).
-2. **Doppelte Verarbeitung verhindern:** Mail über Message-ID in der Datenbank
-   vormerken, bevor umgeleitet wird.
+2. **Doppelte Verarbeitung verhindern:** Der Verarbeitungsstand jeder Mail
+   (Message-ID, Status, Fehlversuche) steht in der Datenbank.
 3. **Schleifenschutz:** Bei jeder Umleitung wird die Kopfzeile
    `X-MailRouter-Hop` hochgezählt; ab 3 Umleitungen bleibt die Mail liegen und
    wird als Fehler protokolliert. Ketten wie „zentral → Bereich → Person“ sind
@@ -162,8 +163,11 @@ gespeichert, nie im Repository):
 6. **Original löschen**, sobald die Umleitung erfolgreich war (auch bei der
    Auffangregel). Vorschlag: In „Gelöschte Elemente“ verschieben statt endgültig
    löschen, damit Exchange es noch einige Tage aufbewahrt.
-7. Bei Fehlern bleibt das Original im Posteingang, es wird erneut versucht; nach
-   mehreren Fehlversuchen wird die Mail markiert und nicht mehr angefasst.
+7. Bei Fehlern bleibt das Original im Posteingang und wird beim nächsten
+   Durchlauf erneut versucht; nach 5 Fehlversuchen wird es nicht mehr
+   angefasst (Status „Fehlgeschlagen“ im Protokoll). War die Umleitung
+   erfolgreich, nur das Löschen nicht, wird beim nächsten Durchlauf nur noch
+   gelöscht, nicht erneut umgeleitet.
 8. Routing-Eintrag schreiben.
 
 **Testmodus je Postfach:** Regeln werden ausgewertet und protokolliert, aber
@@ -225,10 +229,10 @@ Seiten:
 | --- | --- | --- |
 | 0 | Repository umstellen, .NET-Lösung, Build/Format/Tests in CI | ✓ erledigt |
 | 1 | Fachmodell, Regel-Engine mit Vorfilter, KI-Frage (festes Ergebnis + Konfidenz) und Zuordnungstabelle, KI-Schalter, Schleifenschutz, Regelprüfung; KI-Anbindung (Open WebUI) | ✓ erledigt |
-| 2 | IMAP-Abholung, Umleitung per SMTP, Löschen, Wiederholversuche, Routing-Protokoll (SQLite), Testmodus; Integrationstests gegen Test-Mailserver | als Nächstes |
-| 3 | Windows-Dienst und Weboberfläche: Anmeldung, Bereiche/Rollen, Regel-Editor, Regeltest, Routing-Protokoll | |
-| 4 | Administration in der Oberfläche, Änderungsprotokoll, automatische Bereinigung | |
-| 5 | Installationsskript, Betriebsdoku, Pilot mit einem Postfach im Testmodus | |
+| 2 | IMAP-Abholung, Umleitung per SMTP, Löschen, Wiederholversuche, Routing-Protokoll (SQLite) mit automatischer Bereinigung, Testmodus, Windows-Dienst, Installationsskript, Betriebsdoku; Ende-zu-Ende-Tests gegen Test-Mailserver | ✓ erledigt |
+| 3 | Weboberfläche: Anmeldung, Bereiche/Rollen, Postfächer und Regeln in der Datenbank, Regel-Editor, Regeltest, Routing-Protokoll | als Nächstes |
+| 4 | Administration in der Oberfläche, Änderungsprotokoll | |
+| 5 | Pilot mit einem Postfach im Testmodus | |
 
 ## Offene Fragen
 
