@@ -32,6 +32,21 @@ die zuständigen Stellen verteilt werden. Dieser Dienst übernimmt das Verteilen
 - **Nachvollziehbarkeit.** Ein Routing-Protokoll zeigt je Mail, welche Regel
   gegriffen hat und wohin sie weitergeleitet wurde.
 
+## Weboberfläche
+
+Regelbasis eines Postfachs mit Schaltern und Regeltest: Die Beispielmail wird
+von der KI dem Anfangsbuchstaben „K“ zugeordnet und an die zuständige Stelle
+geleitet (alle Daten sind Beispiele).
+
+![Regelbasis mit Regeltest](docs/bilder/regeln.png)
+
+<details>
+<summary>Regel-Editor mit KI-Frage und Zuordnungstabelle</summary>
+
+![Regel-Editor](docs/bilder/regel-editor.png)
+
+</details>
+
 ## Funktionsweise
 
 ```text
