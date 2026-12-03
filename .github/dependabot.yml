@@ -1,4 +1,4 @@
-# Hält die in Workflows verwendeten GitHub Actions aktuell.
+# Hält GitHub Actions und NuGet-Pakete aktuell.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -7,3 +7,13 @@ updates:
       interval: weekly
     commit-message:
       prefix: ci
+
+  - package-ecosystem: nuget
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: deps
+    groups:
+      nuget:
+        patterns: ["*"]

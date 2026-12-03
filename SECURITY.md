@@ -26,22 +26,23 @@ ausschließlich auf dem Branch `main`.
 
 ## Sicherheitsgrundsätze für dieses Projekt
 
-Das Werkzeug liest Dateien von internen Fileservern und überträgt sie an Open
-WebUI. Dabei gilt:
+Der Dienst liest E-Mails aus Funktionspostfächern und leitet sie weiter. Dabei
+gilt:
 
-- **Keine Geheimnisse im Repository.** Passwörter, API-Schlüssel und
+- **Keine Geheimnisse im Repository.** Passwörter, OAuth-Schlüssel und
   Verbindungsdaten gehören in die Dienstkonfiguration auf dem Server (z. B.
-  Umgebungsvariablen oder Windows Credential Manager), nie in Git. Jeder Pull
-  Request wird automatisch auf eingecheckte Geheimnisse geprüft.
-- **Minimale Rechte.** Das SMB-Dienstkonto erhält nur Leserechte auf den
-  freizugebenden Ordnern. Der Open-WebUI-API-Schlüssel gehört zu einem eigenen
-  Konto, nicht zu einer Person.
-- **Berechtigungen dürfen nicht ausgeweitet werden.** Eine Wissenssammlung darf
-  nur für die Bereiche freigegeben werden, die auch auf dem Quellordner
-  berechtigt sind. Sammlungen sind nie öffentlich.
-- **Einweg-Synchronisation.** Das Werkzeug schreibt nie auf den Fileserver.
-- **Protokolle ohne Inhalte.** Logs enthalten Pfade und Status, aber keine
-  Dateiinhalte und keine Zugangsdaten.
+  Windows Credential Manager oder per DPAPI verschlüsselt), nie in Git. Jeder
+  Pull Request wird automatisch auf eingecheckte Geheimnisse geprüft.
+- **Minimale Rechte.** Das Dienstkonto erhält nur Zugriff auf die konfigurierten
+  Quellpostfächer und darf nur über den vorgesehenen SMTP-Weg senden.
+- **Trennung der Bereiche.** Personen sehen und ändern nur Regeln und
+  Protokolleinträge der Bereiche, für die sie berechtigt sind. Das wird
+  serverseitig geprüft, nicht nur in der Oberfläche.
+- **Kein Weiterleiten nach außen ohne Absicht.** Ziele von Regeln sind auf
+  erlaubte Domains beschränkt; Schleifen werden erkannt und unterbrochen.
+- **Protokolle ohne Inhalte.** Routing-Protokoll und Logs enthalten Metadaten
+  (Absender, Betreff, Ziel, Status), aber keine Mailinhalte, Anhänge oder
+  Zugangsdaten. Einträge werden nach einer festgelegten Frist gelöscht.
 
 Ein versehentlich eingechecktes Geheimnis gilt als kompromittiert: Bitte sofort
 widerrufen bzw. ändern. Das Entfernen aus der Git-Historie allein reicht nicht.

@@ -1,79 +1,65 @@
-# owui-folder-sync
+# mailbox-forwarding-service
 
-Tägliche Einweg-Synchronisation von Ordnern auf unseren Fileservern in
-Wissenssammlungen (Knowledge Collections) von [Open WebUI](https://openwebui.com).
+Windows-Dienst, der E-Mails per IMAP aus einem oder mehreren
+Funktionspostfächern abholt und anhand von Regeln an die zuständigen
+Funktionspostfächer oder Personen weiterleitet. Über eine Weboberfläche verwalten
+die Bereiche die Regeln für ihre Postfächer selbst und sehen, wie jede Mail
+geroutet wurde.
 
-> **Status:** Frühe Planungsphase. Es gibt noch keinen lauffähigen Code; dieses
-> README beschreibt das Ziel und die bisher getroffenen Entscheidungen.
+> **Status:** In Entwicklung. Die Regel-Engine mit KI-Schritt steht; Abholung,
+> Umleitung, Windows-Dienst und Weboberfläche folgen. Entscheidungen,
+> Umsetzungsplan und offene Fragen: [docs/architektur.md](docs/architektur.md).
 
 ## Worum geht es?
 
-Unsere Fileserver stellen für die verschiedenen Bereiche Ordnerablagen bereit.
-Die Mitarbeitenden pflegen und nutzen ihre Dateien weiterhin **dort**. Zusätzlich
-sollen ausgewählte Ordner in Open WebUI als Wissenssammlung zur Verfügung stehen,
-damit die KI bei Fragen zu diesen Inhalten unterstützen kann.
+Viele Anfragen landen in zentralen Funktionspostfächern und müssen von Hand an
+die zuständigen Stellen verteilt werden. Dieser Dienst übernimmt das Verteilen:
 
-- **Führendes System bleibt der Fileserver.** Daten werden nicht verschoben,
-  sondern nur nach Open WebUI repliziert (Einweg: Fileserver → Open WebUI).
-- **Täglicher Abgleich.** Änderungen auf dem Fileserver landen spätestens am
-  nächsten Tag in der Wissenssammlung.
-- **Lesender Zugriff je Bereich.** Jede Wissenssammlung wird in Open WebUI über
-  Berechtigungen nur für die zuständigen Bereiche (Gruppen) lesend freigegeben.
+- **Abholen per IMAP** aus einem oder mehreren Quellpostfächern.
+- **Umleiten nach Regeln** an Funktionspostfächer oder Personen. Regeln können
+  eine **KI** (internes Open WebUI) zum Mailtext befragen, z. B. nach dem
+  Anfangsbuchstaben des Nachnamens der antragstellenden Person. Die KI liefert
+  ein festes Ergebnis mit Konfidenzwert, die Regel leitet darauf basierend um
+  (z. B. „K“ ab 80 % → `sachbearbeiter-k@…`). Was keine Regel zuordnen kann, geht
+  an ein Auffangpostfach. Die KI ist abschaltbar.
+- **Selbstverwaltung je Bereich.** Jeder Bereich pflegt die Regeln für seine
+  eigenen Postfächer in der Weboberfläche, ohne Zugriff auf die anderer Bereiche.
+- **Nachvollziehbarkeit.** Ein Routing-Protokoll zeigt je Mail, welche Regel
+  gegriffen hat und wohin sie weitergeleitet wurde.
 
 ## Funktionsweise
 
 ```text
-Fileserver (SMB)                     owui-folder-sync                Open WebUI
-\\fs01\Vertrieb\Handbuch    ──►  Konfiguration lesen        ──►  Sammlung "Vertrieb – Handbuch"
-\\fs01\Technik\Doku\*       ──►  Ordner ermitteln           ──►  Sammlung je Unterordner
-                                  oikb aufrufen (Sync)            Leserechte für Bereichsgruppe
+Funktionspostfach            mailbox-forwarding-service                 Ziel
+antraege@…    ──►  abholen (IMAP) ──► Regeln prüfen ──► umleiten (SMTP) ──►  sachbearbeiter-k@…
+info@…        ──►        │           (KI + Zuordnung)       │          ──►  Auffangpostfach
+                         └──── Routing-Protokoll ◄──────────┘
+                                       ▲
+                          Weboberfläche (Regeln, Protokoll)
 ```
-
-Für die eigentliche Übertragung nutzen wir **oikb**
-([Knowledge Base Sync](https://docs.openwebui.com/features/knowledge-base-sync)),
-das offizielle Werkzeug des Open-WebUI-Projekts. Da oikb vom Open-WebUI-Projekt
-selbst gepflegt wird, müssen wir uns nicht mit den Details der Open-WebUI-API
-beschäftigen. Dieses Projekt kümmert sich um:
-
-1. die **Konfiguration**, welche Ordner zu welchen Sammlungen werden,
-2. das **Ermitteln der Ordner** (inkl. Unterordner-Modus),
-3. das **Steuern von oikb** für jede Sammlung,
-4. das **Setzen der Leseberechtigungen** für die zuständigen Bereiche,
-5. den **zeitgesteuerten Betrieb** als Dienst sowie Logging.
-
-### Zwei Modi je Quellordner
-
-| Modus | Verhalten | Beispiel |
-| --- | --- | --- |
-| **Einzelordner** | Ein bestimmter Ordner (inkl. aller Unterordner) wird zu **einer** Wissenssammlung. | `\\fs01\Vertrieb\Handbuch` → Sammlung „Vertrieb – Handbuch“ |
-| **Unterordner** | Jeder Unterordner der **ersten Ebene** eines Ordners wird zu einer **eigenen** Wissenssammlung. | `\\fs01\Technik\Doku\Anlage-A`, `…\Anlage-B` → zwei Sammlungen |
-
-Im Unterordner-Modus entstehen neue Sammlungen automatisch, sobald auf dem
-Fileserver ein neuer Unterordner angelegt wird.
 
 ## Betrieb
 
-- Läuft als **Dienst bzw. geplante Aufgabe auf einem Windows Server** in derselben
-  Active-Directory-Domäne wie die Fileserver.
-- Zugriff auf die Fileserver per **SMB** mit einem eigenen Dienstkonto, das auf den
-  freigegebenen Ordnern nur **Leserechte** benötigt.
-- Verbindung zu Open WebUI über einen API-Schlüssel eines dafür vorgesehenen
-  Kontos.
+- Läuft als **Windows-Dienst** unter einem eigenen Dienstkonto, Mailserver ist
+  Exchange On-Premises.
 - Zugangsdaten werden **nicht im Repository** gespeichert (siehe
   [SECURITY.md](SECURITY.md)).
 
-## Offene Punkte
+## Entwicklung
 
-- **Löschungen:** Vorschlag ist, Dateien, die auf dem Fileserver gelöscht werden,
-  auch aus der Wissenssammlung zu entfernen (echte Spiegelung). Noch nicht
-  bestätigt.
-- **Umbenennen/Entfernen von Unterordnern** im Unterordner-Modus: Sammlung
-  archivieren, löschen oder behalten?
-- **Programmiersprache und Konfigurationsformat** sind noch nicht festgelegt.
-  oikb ist ein Python-Paket, daher liegt Python nahe.
-- **Zuordnung Bereich → Open-WebUI-Gruppe** (z. B. über AD-Gruppen, falls Open
-  WebUI per LDAP/SSO angebunden ist).
-- **Dateitypen und Größenlimits**, die übertragen werden sollen.
+Voraussetzung ist das [.NET 10 SDK](https://dotnet.microsoft.com/download).
+
+```bash
+dotnet build MailRouter.slnx
+dotnet test --solution MailRouter.slnx
+dotnet format MailRouter.slnx          # Formatierung nach .editorconfig
+```
+
+| Ordner | Inhalt |
+| --- | --- |
+| `src/MailRouter.Core` | Fachmodell und Regel-Engine, ohne Abhängigkeit zu IMAP, Datenbank oder Web |
+| `src/MailRouter.Infrastructure` | Anbindung an die KI (Open WebUI bzw. OpenAI-kompatible Schnittstelle), später IMAP, SMTP, Datenbank |
+| `tests/` | Unit-Tests (xUnit v3) |
 
 ## Mitarbeit
 
@@ -87,8 +73,8 @@ pre-commit install          # prüft künftig automatisch vor jedem Commit
 pre-commit run --all-files  # einmalig alle Dateien prüfen
 ```
 
-Sobald eine Programmiersprache festgelegt ist, werden Linter und Tests dafür in
-`.pre-commit-config.yaml` bzw. `.github/workflows/pr-checks.yml` ergänzt.
+Zusätzlich baut der CI-Job „Build, Format & Tests (.NET)“ die Lösung, prüft die
+Formatierung und führt alle Tests aus.
 
 ## Lizenz
 

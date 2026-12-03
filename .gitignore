@@ -24,6 +24,18 @@ dist/
 build/
 *.egg-info/
 
+# .NET
+bin/
+obj/
+TestResults/
+*.user
+appsettings.*.local.json
+
+# Lokale Datenbanken (SQLite)
+*.db
+*.db-shm
+*.db-wal
+
 # Editoren / Betriebssysteme
 .vscode/
 .idea/
