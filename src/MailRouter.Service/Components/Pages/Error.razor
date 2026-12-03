@@ -1,0 +1,16 @@
+@page "/fehler"
+@using System.Diagnostics
+
+<PageTitle>Fehler – MailRouter</PageTitle>
+
+<h1>Ein Fehler ist aufgetreten</h1>
+<p>Bitte versuche es erneut. Wenn der Fehler bleibt, gib der Administration diese Kennung: <code>@_requestId</code></p>
+
+@code {
+    [CascadingParameter]
+    private HttpContext? HttpContext { get; set; }
+
+    private string? _requestId;
+
+    protected override void OnInitialized() => _requestId = Activity.Current?.Id ?? HttpContext?.TraceIdentifier;
+}

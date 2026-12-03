@@ -21,7 +21,7 @@ public sealed class MailboxProcessorTests : IDisposable
         new(_source, _redirector, new RoutingEngine(_ai), _db, _time, NullLogger<MailboxProcessor>.Instance);
 
     private Task<MailboxRunResult> RunAsync(MailboxSettings? mailbox = null) =>
-        Processor().ProcessAsync(mailbox ?? TestMails.Mailbox(), _options, TestContext.Current.CancellationToken);
+        Processor().ProcessAsync(mailbox ?? TestMails.Mailbox(), _options, _options.Ai.Enabled, TestContext.Current.CancellationToken);
 
     [Fact]
     public async Task MatchingRule_RedirectsDeletesAndLogs()
@@ -54,7 +54,7 @@ public sealed class MailboxProcessorTests : IDisposable
         _source.Add(TestMails.Create("1@example.com"));
         var processor = new MailboxProcessor(_source, _redirector, new RoutingEngine(new FakeAi("Z")), _db, _time, NullLogger<MailboxProcessor>.Instance);
 
-        await processor.ProcessAsync(TestMails.Mailbox(), _options, TestContext.Current.CancellationToken);
+        await processor.ProcessAsync(TestMails.Mailbox(), _options, true, TestContext.Current.CancellationToken);
 
         Assert.Equal(["zentral@example.org"], Assert.Single(_redirector.Sent).Targets);
         Assert.Empty(_source.Inbox);

@@ -7,5 +7,6 @@
   <Folder Name="/tests/">
     <Project Path="tests/MailRouter.Core.Tests/MailRouter.Core.Tests.csproj" />
     <Project Path="tests/MailRouter.Infrastructure.Tests/MailRouter.Infrastructure.Tests.csproj" />
+    <Project Path="tests/MailRouter.Service.Tests/MailRouter.Service.Tests.csproj" />
   </Folder>
 </Solution>

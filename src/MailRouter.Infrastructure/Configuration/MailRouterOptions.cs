@@ -8,12 +8,15 @@ namespace MailRouter.Infrastructure.Configuration;
 /// Konfiguration des Dienstes (Abschnitt <c>MailRouter</c> in <c>appsettings.json</c>).
 /// </summary>
 /// <remarks>
-/// Quellpostfächer und Regeln stehen vorerst in der Konfiguration. Mit der Weboberfläche wandern sie in die
-/// Datenbank; die Verarbeitung bleibt dabei gleich.
+/// Quellpostfächer und Regeln werden in der Weboberfläche gepflegt und stehen in der Datenbank.
+/// <see cref="Mailboxes"/> dient nur der einmaligen Übernahme, solange die Datenbank noch keine Postfächer hat.
 /// </remarks>
 public sealed class MailRouterOptions
 {
     public const string SectionName = "MailRouter";
+
+    /// <summary>Abholung aktiv. Aus = nur Weboberfläche (z. B. für Tests oder eine zweite Instanz).</summary>
+    public bool WorkerEnabled { get; set; } = true;
 
     /// <summary>Abrufintervall für alle Quellpostfächer.</summary>
     public TimeSpan PollInterval { get; set; } = TimeSpan.FromMinutes(5);

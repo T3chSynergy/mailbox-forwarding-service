@@ -1,0 +1,186 @@
+@page "/postfaecher/{Id:int}"
+@inject MailboxService MailboxService
+@inject CurrentUser CurrentUser
+@inject NavigationManager Navigation
+
+<PageTitle>Regeln – MailRouter</PageTitle>
+
+@if (_error is not null)
+{
+    <p class="error">@_error</p>
+}
+
+@if (_mailbox is not null)
+{
+    <h1>@_mailbox.Name</h1>
+    <p class="muted">@_mailbox.Address · Bereich: @_mailbox.Department?.Name · Auffangadresse @_mailbox.CatchAllAddress</p>
+
+    <section class="panel">
+        <h2>Schalter</h2>
+        <label class="check">
+            <input type="checkbox" checked="@_dryRun" disabled="@(!_canManage)" @onchange="e => SetSwitchAsync(e, nameof(_dryRun))" />
+            Testmodus: Regeln werden geprüft und protokolliert, aber nichts wird umgeleitet oder gelöscht.
+        </label>
+        <label class="check">
+            <input type="checkbox" checked="@_rulesEnabled" disabled="@(!_canManage)" @onchange="e => SetSwitchAsync(e, nameof(_rulesEnabled))" />
+            Regelbasis aktiv. Aus = alle Mails gehen an die Auffangadresse.
+        </label>
+        <label class="check">
+            <input type="checkbox" checked="@_aiEnabled" disabled="@(!_canManage || !_rulesEnabled)" @onchange="e => SetSwitchAsync(e, nameof(_aiEnabled))" />
+            KI-Regeln aktiv. Aus = KI-Regeln werden übersprungen, normale Regeln arbeiten weiter.
+        </label>
+        @if (!_mailbox.Enabled)
+        {
+            <p class="hint">Die Abholung für dieses Postfach ist in der Administration ausgeschaltet.</p>
+        }
+    </section>
+
+    <section class="panel">
+        <h2>Regelbasis</h2>
+        <p class="hint">Die Regeln werden von oben nach unten geprüft, die erste passende gewinnt. Passt keine, greift die Auffangregel.</p>
+        @if (_rules.Count == 0)
+        {
+            <p>Noch keine Regeln. Alle Mails gehen an die Auffangadresse.</p>
+        }
+        else
+        {
+            <table class="grid">
+                <thead>
+                    <tr>
+                        <th>#</th>
+                        <th>Aktiv</th>
+                        <th>Name</th>
+                        <th>Regel</th>
+                        @if (_canManage)
+                        {
+                            <th></th>
+                        }
+                    </tr>
+                </thead>
+                <tbody>
+                    @for (var i = 0; i < _rules.Count; i++)
+                    {
+                        var rule = _rules[i];
+                        var index = i;
+                        <tr class="@(rule.Enabled ? "" : "disabled")">
+                            <td>@(i + 1)</td>
+                            <td>
+                                <input type="checkbox" checked="@rule.Enabled" disabled="@(!_canManage)"
+                                       @onchange="e => SetEnabledAsync(rule.Id, e.Value is true)" title="Regel aktiv" />
+                            </td>
+                            <td><a href="@($"postfaecher/{Id}/regeln/{rule.Id}")">@rule.Name</a></td>
+                            <td>@Display.Summary(rule)</td>
+                            @if (_canManage)
+                            {
+                                <td class="nowrap actions">
+                                    <button title="nach oben" disabled="@(index == 0)" @onclick="() => MoveAsync(rule.Id, -1)">▲</button>
+                                    <button title="nach unten" disabled="@(index == _rules.Count - 1)" @onclick="() => MoveAsync(rule.Id, 1)">▼</button>
+                                    @if (_confirmDelete == rule.Id)
+                                    {
+                                        <button class="danger" @onclick="() => DeleteAsync(rule.Id)">Wirklich löschen</button>
+                                        <button @onclick="() => _confirmDelete = null">Abbrechen</button>
+                                    }
+                                    else
+                                    {
+                                        <button @onclick="() => _confirmDelete = rule.Id">Löschen</button>
+                                    }
+                                </td>
+                            }
+                        </tr>
+                    }
+                    <tr class="disabled">
+                        <td></td>
+                        <td></td>
+                        <td>Auffangregel</td>
+                        <td>alles andere → @_mailbox.CatchAllAddress</td>
+                        @if (_canManage)
+                        {
+                            <td></td>
+                        }
+                    </tr>
+                </tbody>
+            </table>
+        }
+        @if (_canManage)
+        {
+            <p><a class="button primary" href="@($"postfaecher/{Id}/regeln/neu")">Neue Regel</a></p>
+        }
+        <p><a href="@($"protokoll?postfach={Id}")">Routing-Protokoll dieses Postfachs</a></p>
+    </section>
+
+    <RuleTestPanel MailboxId="Id" Title="Regeltest für die ganze Regelbasis" />
+}
+
+@code {
+    [Parameter]
+    public int Id { get; set; }
+
+    private MailboxEntity? _mailbox;
+    private IReadOnlyList<RoutingRule> _rules = [];
+    private bool _canManage;
+    private bool _dryRun;
+    private bool _aiEnabled;
+    private bool _rulesEnabled;
+    private int? _confirmDelete;
+    private string? _error;
+
+    protected override Task OnParametersSetAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            var access = await CurrentUser.GetAsync();
+            (_mailbox, _rules) = await MailboxService.GetMailboxAsync(access, Id, CancellationToken.None);
+            _canManage = access.CanManageRules(_mailbox.DepartmentId);
+            _dryRun = _mailbox.DryRun;
+            _aiEnabled = _mailbox.AiEnabled;
+            _rulesEnabled = _mailbox.RulesEnabled;
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or KeyNotFoundException)
+        {
+            _mailbox = null;
+            _error = ex.Message;
+        }
+    }
+
+    private Task SetSwitchAsync(ChangeEventArgs e, string which)
+    {
+        var value = e.Value is true;
+        switch (which)
+        {
+            case nameof(_dryRun): _dryRun = value; break;
+            case nameof(_aiEnabled): _aiEnabled = value; break;
+            default: _rulesEnabled = value; break;
+        }
+
+        return RunAsync(async access => await MailboxService.SetSwitchesAsync(access, Id, _dryRun, _aiEnabled, _rulesEnabled, CancellationToken.None));
+    }
+
+    private Task SetEnabledAsync(int ruleId, bool enabled) =>
+        RunAsync(access => MailboxService.SetRuleEnabledAsync(access, Id, ruleId, enabled, CancellationToken.None));
+
+    private Task MoveAsync(int ruleId, int direction) =>
+        RunAsync(access => MailboxService.MoveRuleAsync(access, Id, ruleId, direction, CancellationToken.None));
+
+    private Task DeleteAsync(int ruleId)
+    {
+        _confirmDelete = null;
+        return RunAsync(access => MailboxService.DeleteRuleAsync(access, Id, ruleId, CancellationToken.None));
+    }
+
+    private async Task RunAsync(Func<UserAccess, Task> action)
+    {
+        _error = null;
+        try
+        {
+            await action(await CurrentUser.GetAsync());
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or KeyNotFoundException)
+        {
+            _error = ex.Message;
+        }
+
+        await LoadAsync();
+    }
+}

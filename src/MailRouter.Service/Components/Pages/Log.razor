@@ -1,0 +1,113 @@
+@page "/protokoll"
+@inject MailboxService MailboxService
+@inject CurrentUser CurrentUser
+
+<PageTitle>Routing-Protokoll – MailRouter</PageTitle>
+
+<h1>Routing-Protokoll</h1>
+
+<div class="filters">
+    <label>
+        Postfach
+        <select @bind="MailboxId" @bind:after="LoadAsync">
+            <option value="">alle</option>
+            @foreach (var m in _mailboxes)
+            {
+                <option value="@m.Id">@m.Name</option>
+            }
+        </select>
+    </label>
+    <label>
+        Status
+        <select @bind="_status" @bind:after="LoadAsync">
+            <option value="">alle</option>
+            @foreach (var s in Enum.GetValues<RoutingStatus>())
+            {
+                <option value="@s">@Display.Status(s)</option>
+            }
+        </select>
+    </label>
+    <label>
+        Suche
+        <input type="search" placeholder="Absender, Betreff, Ziel, Regel" @bind="_search" @bind:event="oninput" @bind:after="LoadAsync" />
+    </label>
+</div>
+
+@if (_entries is null)
+{
+    <p>Wird geladen …</p>
+}
+else if (_entries.Count == 0)
+{
+    <p>Keine Einträge.</p>
+}
+else
+{
+    <table class="grid">
+        <thead>
+            <tr>
+                <th>Zeit</th>
+                <th>Postfach</th>
+                <th>Absender</th>
+                <th>Betreff</th>
+                <th>Regel</th>
+                <th>KI</th>
+                <th>Ziel</th>
+                <th>Status</th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var e in _entries)
+            {
+                <tr class="clickable" @onclick="() => Toggle(e.Id)">
+                    <td class="nowrap">@Display.Time(e.Timestamp)</td>
+                    <td>@e.Mailbox</td>
+                    <td>@e.From</td>
+                    <td>@e.Subject</td>
+                    <td>@e.RuleName</td>
+                    <td class="nowrap">@(e.AiAnswer is null ? "" : $"{e.AiAnswer} ({e.AiConfidence} %)")</td>
+                    <td>@e.Targets</td>
+                    <td><span class="badge @Display.StatusClass(e.Status)">@Display.Status(e.Status)</span></td>
+                </tr>
+                @if (_expanded.Contains(e.Id))
+                {
+                    <tr class="detail">
+                        <td colspan="8"><pre>@e.Detail</pre></td>
+                    </tr>
+                }
+            }
+        </tbody>
+    </table>
+    <p class="hint">@_entries.Count Einträge (höchstens 500). Zeile anklicken, um zu sehen, welche Regeln geprüft wurden.</p>
+}
+
+@code {
+    [SupplyParameterFromQuery(Name = "postfach")]
+    public int? MailboxId { get; set; }
+
+    private RoutingStatus? _status;
+    private string? _search;
+    private IReadOnlyList<RoutingLogEntry>? _entries;
+    private IReadOnlyList<MailboxOverview> _mailboxes = [];
+    private readonly HashSet<long> _expanded = [];
+
+    protected override async Task OnInitializedAsync()
+    {
+        _mailboxes = await MailboxService.GetOverviewAsync(await CurrentUser.GetAsync(), CancellationToken.None);
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        var access = await CurrentUser.GetAsync();
+        _entries = await MailboxService.QueryLogAsync(access, new LogFilter(MailboxId, _status, _search), CancellationToken.None);
+    }
+
+    private void Toggle(long id)
+    {
+        if (!_expanded.Remove(id))
+        {
+            _expanded.Add(id);
+        }
+    }
+}

@@ -1,0 +1,46 @@
+@page "/aenderungen"
+@inject MailboxService MailboxService
+@inject CurrentUser CurrentUser
+
+<PageTitle>Änderungen – MailRouter</PageTitle>
+
+<h1>Änderungen</h1>
+<p class="hint">Wer hat wann Regeln, Schalter oder Zuordnungen geändert (neueste zuerst, höchstens 300).</p>
+
+@if (_entries is null)
+{
+    <p>Wird geladen …</p>
+}
+else if (_entries.Count == 0)
+{
+    <p>Noch keine Änderungen.</p>
+}
+else
+{
+    <table class="grid">
+        <thead>
+            <tr>
+                <th>Zeit</th>
+                <th>Person</th>
+                <th>Änderung</th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var e in _entries)
+            {
+                <tr>
+                    <td class="nowrap">@Display.Time(e.TimestampUtc)</td>
+                    <td class="nowrap">@e.User</td>
+                    <td>@e.Action</td>
+                </tr>
+            }
+        </tbody>
+    </table>
+}
+
+@code {
+    private IReadOnlyList<AuditEntry>? _entries;
+
+    protected override async Task OnInitializedAsync() =>
+        _entries = await MailboxService.GetAuditAsync(await CurrentUser.GetAsync(), 300, CancellationToken.None);
+}

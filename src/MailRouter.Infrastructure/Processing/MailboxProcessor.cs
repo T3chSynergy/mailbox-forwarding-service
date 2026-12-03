@@ -25,6 +25,7 @@ public sealed partial class MailboxProcessor(
     public async Task<MailboxRunResult> ProcessAsync(
         MailboxSettings settings,
         MailRouterOptions options,
+        bool aiEnabled,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(settings);
@@ -40,7 +41,7 @@ public sealed partial class MailboxProcessor(
         foreach (var fetched in messages)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var outcome = await ProcessMessageAsync(db, session, mailbox, fetched, options, cancellationToken).ConfigureAwait(false);
+            var outcome = await ProcessMessageAsync(db, session, mailbox, fetched, options, aiEnabled, cancellationToken).ConfigureAwait(false);
             switch (outcome)
             {
                 case RoutingStatus.Redirected or RoutingStatus.RedirectedCatchAll:
@@ -73,6 +74,7 @@ public sealed partial class MailboxProcessor(
         SourceMailbox mailbox,
         FetchedMessage fetched,
         MailRouterOptions options,
+        bool aiEnabled,
         CancellationToken cancellationToken)
     {
         var now = timeProvider.GetUtcNow().UtcDateTime;
@@ -100,7 +102,7 @@ public sealed partial class MailboxProcessor(
         }
 
         var mail = MimeMailMapper.Map(fetched.Message);
-        var decision = await engine.DecideAsync(mailbox, mail, options.Ai.Enabled, cancellationToken).ConfigureAwait(false);
+        var decision = await engine.DecideAsync(mailbox, mail, aiEnabled, cancellationToken).ConfigureAwait(false);
 
         if (decision.Outcome == RoutingOutcome.Deferred)
         {

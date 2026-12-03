@@ -2,9 +2,10 @@
 
 > **Status:** Grundsatzentscheidungen sind getroffen (siehe
 > [Entscheidungen](#entscheidungen)). Regel-Engine mit KI-Schritt, Abholung,
-> Umleitung, Löschen, Routing-Protokoll und Windows-Dienst sind umgesetzt; die
-> Weboberfläche folgt. Noch offen sind die
-> Punkte unter [Offene Fragen](#offene-fragen).
+> Umleitung, Löschen, Routing-Protokoll, Windows-Dienst und Weboberfläche
+> (Anmeldung, Rollen, Regel-Editor mit Regeltest, Protokoll, Administration)
+> sind umgesetzt. Als Nächstes steht der Pilot an. Noch offen ist der Punkt
+> unter [Offene Fragen](#offene-fragen).
 
 ## Ziel
 
@@ -27,7 +28,9 @@ sehen im **Routing-Protokoll**, wie Mails geroutet wurden.
 | Weiterleitungsart | **Umleiten**: Die Mail kommt unverändert beim Ziel an, Antworten gehen direkt an den ursprünglichen Absender. |
 | Regelauswertung | **Regelbasis, die erste passende Regel gewinnt.** |
 | Keine Regel passt | **Auffangregel**: Umleitung an ein festgelegtes Funktionspostfach je Quellpostfach. |
-| Original im Quellpostfach | Wird **gelöscht, wenn es umgeleitet wurde**, sonst bleibt es liegen. |
+| Original im Quellpostfach | Wird nach dem Umleiten **in den Papierkorb („Gelöschte Elemente“) verschoben**, sonst bleibt es liegen. Endgültiges Löschen ist je Postfach einstellbar, aber nicht vorgesehen. |
+| Erlaubte Ziel-Domains | Werden **vom Betrieb vorgegeben** und in `appsettings.json` eingetragen (`AllowedTargetDomains`); Regeln mit anderen Zielen lassen sich nicht speichern. |
+| AD-Gruppen | Werden **je Bereich vorgegeben** und von der Administration in der Oberfläche zugeordnet; Administrationsgruppen in `Web:AdminGroups`. |
 | Regelkriterien | Überwiegend **KI-gestützt**: Die KI liefert ein **festes Ergebnis** (Buchstabe, Auswahl oder Ja/Nein) und einen **Konfidenzwert**, die Regel entscheidet darauf basierend. Ergänzend einfache Bedingungen (Absender, Betreff …). |
 | KI | Internes Sprachmodell über **Open WebUI** |
 | An die KI geht | **Nur der Mailtext.** Anlagen werden nicht ausgewertet (Datenschutz und Performance), auch Absender und Betreff gehen nicht an die KI. |
@@ -71,10 +74,11 @@ geschnitten, dass sich beides später trennen lässt.
 src/
   MailRouter.Core/            Fachmodell und Regel-Engine (keine Abhängigkeit zu IMAP, DB, Web)    ✓
   MailRouter.Infrastructure/  KI-Anbindung, IMAP-Abholung, SMTP-Umleitung, Verarbeitung, EF Core  ✓
-  MailRouter.Service/         Host: Windows-Dienst mit Abrufschleife ✓, später Weboberfläche
+  MailRouter.Service/         Host: Windows-Dienst mit Abrufschleife und Weboberfläche          ✓
 tests/
   MailRouter.Core.Tests/                                                                        ✓
   MailRouter.Infrastructure.Tests/   inkl. Ende-zu-Ende gegen Test-Mailserver                   ✓
+  MailRouter.Service.Tests/          Weboberfläche (Anmeldung, Seiten, Regel-Editor)            ✓
 deploy/
   Install-MailRouter.ps1      Dienst einrichten/aktualisieren                                   ✓
 ```
@@ -192,24 +196,41 @@ greift und was die KI antwortet.
 | --- | --- |
 | **Administration** | Bereiche und Quellpostfächer anlegen, KI-Anbindung und Zugangsdaten pflegen, alles sehen. |
 | **Regelverwaltung (je Bereich)** | Regeln der Postfächer des eigenen Bereichs anlegen, ändern, sortieren, testen; Protokoll des eigenen Bereichs sehen. |
-| **Lesen (je Bereich)** | Routing-Protokoll des eigenen Bereichs sehen. |
+| **Lesen (je Bereich)** | Übersicht, Regeln und Routing-Protokoll des eigenen Bereichs sehen, Regeltest ausführen. |
 
 Rollen werden über **AD-Gruppen** vergeben; die Zuordnung „AD-Gruppe → Bereich
-und Rolle“ pflegt die Administration in der Oberfläche. Jede Datenabfrage ist
-serverseitig auf die Bereiche der angemeldeten Person beschränkt.
+und Rolle“ pflegt die Administration in der Oberfläche. Wer zur Administration
+gehört, steht in `appsettings.json` (`Web:AdminGroups`), damit man sich nicht
+selbst aussperren kann. Jede Datenabfrage und jede Änderung ist serverseitig auf
+die Bereiche der angemeldeten Person beschränkt (nicht nur in der Oberfläche
+ausgeblendet). Jede Änderung wird mit Person und Zeit im Änderungsprotokoll
+festgehalten.
+
+Technik: Blazor Server im selben Prozess wie der Windows-Dienst, Anmeldung per
+Negotiate (Kerberos/NTLM). Postfächer, Regeln (als JSON je Regel), Bereiche,
+AD-Gruppen, globaler KI-Schalter und Änderungsprotokoll stehen in der
+SQLite-Datenbank. Postfächer aus `appsettings.json` werden beim ersten Start
+einmalig übernommen.
 
 Seiten:
 
 - **Übersicht:** Postfächer des eigenen Bereichs, letzte Abholung, Fehler der
   letzten Tage, Anteil Auffangregel (Hinweis, dass Regeln nachgeschärft werden
   sollten).
-- **Regeln:** Regelbasis je Postfach mit Reihenfolge, Editor für Vorfilter,
-  KI-Frage und Zuordnungstabelle, Regeltest.
+- **Regeln:** Regelbasis je Postfach mit Reihenfolge, Schalter (Testmodus,
+  Regelbasis, KI), Editor für Vorfilter, KI-Frage und Zuordnungstabelle (mit
+  Vorlage „für jeden Buchstaben“), Regeltest für die ganze Regelbasis oder eine
+  einzelne, auch ungespeicherte Regel. Der Regeltest fragt die echte KI, leitet
+  aber nichts um.
 - **Routing-Protokoll:** Zeitpunkt, Postfach, Absender, Betreff, getroffene
   Regel, KI-Ergebnis mit Konfidenz, Ziel, Status; filterbar. Zu jeder Mail ist
   sichtbar, welche Regeln geprüft wurden und warum sie (nicht) gegriffen haben.
-- **Administration:** Bereiche, AD-Gruppen, Quellpostfächer, KI-Anbindung und
-  KI-Schalter, Systemstatus.
+- **Änderungen:** wer hat wann was an Regeln, Schaltern oder Zuordnungen
+  geändert.
+- **Administration:** Bereiche, AD-Gruppen mit Rolle, Quellpostfächer mit
+  IMAP-Zugang (Passwort verschlüsselt), globaler KI-Schalter. Die
+  KI-Anbindung selbst (Adresse, Modell, Schlüssel) bleibt in
+  `appsettings.json`.
 
 ## Betrieb und Sicherheit
 
@@ -230,16 +251,11 @@ Seiten:
 | 0 | Repository umstellen, .NET-Lösung, Build/Format/Tests in CI | ✓ erledigt |
 | 1 | Fachmodell, Regel-Engine mit Vorfilter, KI-Frage (festes Ergebnis + Konfidenz) und Zuordnungstabelle, KI-Schalter, Schleifenschutz, Regelprüfung; KI-Anbindung (Open WebUI) | ✓ erledigt |
 | 2 | IMAP-Abholung, Umleitung per SMTP, Löschen, Wiederholversuche, Routing-Protokoll (SQLite) mit automatischer Bereinigung, Testmodus, Windows-Dienst, Installationsskript, Betriebsdoku; Ende-zu-Ende-Tests gegen Test-Mailserver | ✓ erledigt |
-| 3 | Weboberfläche: Anmeldung, Bereiche/Rollen, Postfächer und Regeln in der Datenbank, Regel-Editor, Regeltest, Routing-Protokoll | als Nächstes |
-| 4 | Administration in der Oberfläche, Änderungsprotokoll | |
-| 5 | Pilot mit einem Postfach im Testmodus | |
+| 3 | Weboberfläche: Anmeldung, Bereiche/Rollen, Postfächer und Regeln in der Datenbank, Regel-Editor, Regeltest, Routing-Protokoll | ✓ erledigt |
+| 4 | Administration in der Oberfläche, Änderungsprotokoll | ✓ erledigt |
+| 5 | Pilot mit einem Postfach im Testmodus | als Nächstes |
 
 ## Offene Fragen
 
-1. **Löschen:** Reicht es, das Original in „Gelöschte Elemente“ zu verschieben,
-   oder soll es endgültig gelöscht werden?
-2. **Erlaubte Ziel-Domains:** Nur die eigene Domain, oder auch externe Adressen?
-3. **AD-Gruppen:** Gibt es schon Gruppen je Bereich, die für die Rollen genutzt
-   werden können?
-4. **Sonderfälle bei Buchstaben** wie „Sch“ oder „St“ als eigene Zuständigkeit?
+1. **Sonderfälle bei Buchstaben** wie „Sch“ oder „St“ als eigene Zuständigkeit?
    Das ginge mit dem Antworttyp „Auswahl“ (A, B, …, Sch, St, …, Z).

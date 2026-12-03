@@ -1,0 +1,237 @@
+@page "/postfaecher/{Id:int}/regeln/neu"
+@page "/postfaecher/{Id:int}/regeln/{RuleId:int}"
+@inject MailboxService MailboxService
+@inject CurrentUser CurrentUser
+@inject NavigationManager Navigation
+
+<PageTitle>Regel – MailRouter</PageTitle>
+
+<p><a href="@($"postfaecher/{Id}")">← zurück zur Regelbasis</a></p>
+
+@if (_loadError is not null)
+{
+    <p class="error">@_loadError</p>
+}
+else if (_model is not null)
+{
+    <h1>@(_model.Id == 0 ? "Neue Regel" : $"Regel „{_model.Name}“") <span class="muted">· @_mailboxName</span></h1>
+
+    @if (!_canManage)
+    {
+        <p class="hint">Du hast für dieses Postfach nur Leserechte. Testen ist möglich, speichern nicht.</p>
+    }
+
+    <fieldset disabled="@(!_canManage)">
+        <section class="panel">
+            <h2>Allgemein</h2>
+            <div class="form">
+                <label>Name <input @bind="_model.Name" placeholder="z. B. Anträge nach Nachname" /></label>
+                <label class="check"><input type="checkbox" @bind="_model.Enabled" /> Regel aktiv</label>
+            </div>
+        </section>
+
+        <section class="panel">
+            <h2>Vorfilter (optional)</h2>
+            <p class="hint">Bedingungen ohne KI, z. B. „Betreff enthält Antrag“. Ohne Vorfilter wird jede Mail geprüft.</p>
+            @if (_model.Conditions.Count > 1)
+            {
+                <p>
+                    <label class="inline">
+                        <select @bind="_model.MatchMode">
+                            <option value="@ConditionMatchMode.All">Alle</option>
+                            <option value="@ConditionMatchMode.Any">Mindestens eine</option>
+                        </select>
+                        der Bedingungen müssen zutreffen.
+                    </label>
+                </p>
+            }
+            @foreach (var c in _model.Conditions)
+            {
+                <div class="row">
+                    <select @bind="c.Field">
+                        @foreach (var f in Enum.GetValues<ConditionField>())
+                        {
+                            <option value="@f">@Display.Field(f)</option>
+                        }
+                    </select>
+                    @if (c.Field == ConditionField.Header)
+                    {
+                        <input @bind="c.HeaderName" placeholder="Name der Kopfzeile" />
+                    }
+                    <select @bind="c.Operator">
+                        @foreach (var o in Enum.GetValues<ConditionOperator>())
+                        {
+                            <option value="@o">@Display.Operator(o)</option>
+                        }
+                    </select>
+                    <input class="grow" @bind="c.Value" placeholder="Wert" />
+                    <button title="Bedingung entfernen" @onclick="() => _model.Conditions.Remove(c)">✕</button>
+                </div>
+            }
+            <p><button @onclick="() => _model.Conditions.Add(new ConditionEdit())">Bedingung hinzufügen</button></p>
+        </section>
+
+        <section class="panel">
+            <h2>Ziel</h2>
+            <label class="check"><input type="radio" name="kind" checked="@(!_model.UsesAi)" @onchange="() => _model.UsesAi = false" /> Feste Ziele</label>
+            <label class="check"><input type="radio" name="kind" checked="@_model.UsesAi" @onchange="() => _model.UsesAi = true" /> KI-Frage, Antwort wird Zielen zugeordnet</label>
+
+            @if (!_model.UsesAi)
+            {
+                <div class="form">
+                    <label class="wide">Ziele (eine Adresse je Zeile) <textarea rows="3" @bind="_model.Targets"></textarea></label>
+                </div>
+            }
+            else
+            {
+                <div class="form">
+                    <label class="wide">
+                        Frage an die KI
+                        <textarea rows="3" @bind="_model.Prompt" placeholder="z. B. Mit welchem Buchstaben beginnt der Nachname der antragstellenden Person?"></textarea>
+                    </label>
+                    <label>
+                        Antworttyp
+                        <select @bind="_model.AnswerType">
+                            @foreach (var t in Enum.GetValues<AiAnswerType>())
+                            {
+                                <option value="@t">@Display.AnswerType(t)</option>
+                            }
+                        </select>
+                    </label>
+                    <label>
+                        Mindest-Konfidenz in %
+                        <input type="number" min="0" max="100" @bind="_model.MinConfidence" />
+                    </label>
+                    @if (_model.AnswerType == AiAnswerType.Choice)
+                    {
+                        <label class="wide">Antwortmöglichkeiten (eine je Zeile) <textarea rows="4" @bind="_model.Options"></textarea></label>
+                    }
+                </div>
+                <p class="hint">
+                    Die KI sieht nur den Mailtext (ohne Anhänge) und muss mit einer der erlaubten Antworten und einer Konfidenz antworten.
+                    Liegt die Konfidenz unter dem Mindestwert oder passt keine Zuordnung, wird die nächste Regel geprüft.
+                </p>
+
+                <h3>Zuordnung der Antwort</h3>
+                @foreach (var m in _model.Mappings)
+                {
+                    <div class="row">
+                        <span>Antwort</span>
+                        <select @bind="m.MatchKind">
+                            @foreach (var k in Enum.GetValues<AnswerMatchKind>())
+                            {
+                                <option value="@k">@Display.MatchKind(k)</option>
+                            }
+                        </select>
+                        <input class="short" @bind="m.Value" placeholder="@(m.MatchKind == AnswerMatchKind.LetterRange ? "A-C" : "K")" />
+                        <span>→</span>
+                        <input class="grow" @bind="m.Targets" placeholder="ziel@example.org" />
+                        <button title="Zuordnung entfernen" @onclick="() => _model.Mappings.Remove(m)">✕</button>
+                    </div>
+                }
+                <p><button @onclick="() => _model.Mappings.Add(new MappingEdit())">Zuordnung hinzufügen</button></p>
+                @if (_model.AnswerType == AiAnswerType.Letter)
+                {
+                    <div class="row">
+                        <span>Für jeden Buchstaben anlegen:</span>
+                        <input class="grow" @bind="_letterPattern" placeholder="sachbearbeiter-{buchstabe}@@example.org" />
+                        <button @onclick="AddLetterMappings">Anlegen</button>
+                    </div>
+                }
+            }
+        </section>
+    </fieldset>
+
+    @if (_errors.Count > 0)
+    {
+        <ul class="error">
+            @foreach (var e in _errors)
+            {
+                <li>@e</li>
+            }
+        </ul>
+    }
+
+    @if (_canManage)
+    {
+        <p>
+            <button class="primary" @onclick="SaveAsync">Speichern</button>
+            <a class="button" href="@($"postfaecher/{Id}")">Abbrechen</a>
+        </p>
+    }
+
+    <RuleTestPanel MailboxId="Id" RuleFactory="_model.ToRule" Title="Regeltest (nur diese Regel, auch ungespeichert)" />
+}
+
+@code {
+    [Parameter]
+    public int Id { get; set; }
+
+    [Parameter]
+    public int? RuleId { get; set; }
+
+    private RuleEditModel? _model;
+    private string _mailboxName = string.Empty;
+    private bool _canManage;
+    private string? _loadError;
+    private string _letterPattern = string.Empty;
+    private IReadOnlyList<string> _errors = [];
+
+    protected override async Task OnParametersSetAsync()
+    {
+        try
+        {
+            var access = await CurrentUser.GetAsync();
+            var (mailbox, rules) = await MailboxService.GetMailboxAsync(access, Id, CancellationToken.None);
+            _mailboxName = mailbox.Name;
+            _canManage = access.CanManageRules(mailbox.DepartmentId);
+            if (RuleId is { } ruleId)
+            {
+                var rule = rules.FirstOrDefault(r => r.Id == ruleId) ?? throw new KeyNotFoundException("Regel nicht gefunden.");
+                _model = RuleEditModel.From(rule);
+            }
+            else
+            {
+                _model = new RuleEditModel();
+            }
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or KeyNotFoundException)
+        {
+            _loadError = ex.Message;
+        }
+    }
+
+    private void AddLetterMappings()
+    {
+        if (_model is null || !_letterPattern.Contains("{buchstabe}", StringComparison.OrdinalIgnoreCase))
+        {
+            _errors = ["Das Muster muss {buchstabe} enthalten, z. B. sachbearbeiter-{buchstabe}@example.org."];
+            return;
+        }
+
+        _errors = [];
+        _model.AddLetterMappings(_letterPattern);
+    }
+
+    private async Task SaveAsync()
+    {
+        if (_model is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var access = await CurrentUser.GetAsync();
+            _errors = await MailboxService.SaveRuleAsync(access, Id, _model.ToRule(), CancellationToken.None);
+            if (_errors.Count == 0)
+            {
+                Navigation.NavigateTo($"postfaecher/{Id}");
+            }
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or KeyNotFoundException)
+        {
+            _errors = [ex.Message];
+        }
+    }
+}
