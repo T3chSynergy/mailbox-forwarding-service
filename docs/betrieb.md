@@ -114,7 +114,7 @@ jeweiligen Abschnitt:
 | D | Dienst: Konto, Recht „Anmelden als Dienst“, läuft |
 | E | Datenbank liegt im Datenordner (nicht im Programmordner oder unter `C:\Windows\System32`) |
 | F | Weboberfläche antwortet, weist ohne Anmeldung ab und lässt mit Windows-Anmeldung hinein |
-| G | Keine Fehler des Dienstes im Ereignisprotokoll der letzten Stunde |
+| G | Keine Fehler des Dienstes im Ereignisprotokoll seit seinem letzten Start (höchstens die letzte Stunde) |
 
 Die Datenbank wird beim ersten Start angelegt und bei Updates automatisch
 migriert.

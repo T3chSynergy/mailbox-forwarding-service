@@ -13,7 +13,8 @@
     E. Datenbank und Schlüssel liegen im Datenordner (nicht im Programmordner
        oder unter C:\Windows\System32)
     F. Weboberfläche antwortet und verlangt die Windows-Anmeldung
-    G. keine Fehler des Dienstes im Ereignisprotokoll der letzten Stunde
+    G. keine Fehler des Dienstes im Ereignisprotokoll seit seinem letzten Start
+       (höchstens die letzte Stunde)
 
     Mit -Until lässt sich die Prüfung nach einem Installationsschritt beenden,
     z. B. -Until B direkt nach Schritt 2. Der Exit-Code ist die Zahl der Fehler.
@@ -221,8 +222,15 @@ if (Test-Section 'F') {
 }
 
 if (Test-Section 'G') {
-    Write-MailRouterStep 'G. Fehler im Ereignisprotokoll (letzte Stunde)'
-    $events = @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = (Get-Date).AddHours(-1); Level = 1, 2 } -ErrorAction SilentlyContinue |
+    # Seit dem letzten Start des Dienstes, höchstens die letzte Stunde: Ein behobener Startfehler von vorhin zählt nicht mehr.
+    $since = (Get-Date).AddHours(-1)
+    $runningService = Get-CimInstance -ClassName Win32_Service -Filter "Name='$($defaults.ServiceName)' AND State='Running'"
+    if ($runningService -and $runningService.ProcessId) {
+        $started = (Get-Process -Id $runningService.ProcessId).StartTime
+        if ($started -gt $since) { $since = $started }
+    }
+    Write-MailRouterStep "G. Fehler im Ereignisprotokoll (seit $($since.ToString('HH:mm:ss')))"
+    $events = @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = $since; Level = 1, 2 } -ErrorAction SilentlyContinue |
             Where-Object { $_.ProviderName -eq $defaults.EventSource -or ($_.ProviderName -in '.NET Runtime', 'Application Error' -and $_.Message -match 'MailRouter') })
     Write-Check -Ok ($events.Count -eq 0) -Text "keine Fehler des Dienstes ($($events.Count) gefunden)"
     foreach ($e in ($events | Select-Object -First 3)) {
