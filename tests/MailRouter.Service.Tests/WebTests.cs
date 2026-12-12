@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace MailRouter.Service.Tests;
@@ -15,6 +16,8 @@ public sealed class WebFactory : WebApplicationFactory<Program>
 {
     private readonly string _dbPath = Path.Combine(Path.GetTempPath(), $"mailrouter-test-{Guid.NewGuid():N}.db");
 
+    private readonly string _dataDirectory = Path.Combine(Path.GetTempPath(), $"mailrouter-test-{Guid.NewGuid():N}");
+
     public string Environment { get; init; } = "Production";
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
@@ -22,6 +25,7 @@ public sealed class WebFactory : WebApplicationFactory<Program>
         builder.UseEnvironment(Environment);
         builder.UseSetting("MailRouter:WorkerEnabled", "false");
         builder.UseSetting("Urls", "http://127.0.0.1:0");
+        builder.UseSetting("DataDirectory", _dataDirectory);
         builder.UseSetting("ConnectionStrings:MailRouter", $"Data Source={_dbPath};Pooling=false");
         builder.UseSetting("Web:DevUser:Name", "DEV\\test");
         builder.UseSetting("Web:DevUser:Groups:0", "DOMAENE\\MailRouter-Admins");
@@ -31,6 +35,10 @@ public sealed class WebFactory : WebApplicationFactory<Program>
     {
         base.Dispose(disposing);
         File.Delete(_dbPath);
+        if (Directory.Exists(_dataDirectory))
+        {
+            Directory.Delete(_dataDirectory, recursive: true);
+        }
     }
 }
 
@@ -71,6 +79,51 @@ public sealed class WebTests
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Contains("MailRouter", html, StringComparison.Ordinal);
         Assert.Contains("blazor.web.js", html, StringComparison.Ordinal);
+        Assert.Equal("DENY", response.Headers.GetValues("X-Frame-Options").Single());
+        Assert.Equal("frame-ancestors 'none'", response.Headers.GetValues("Content-Security-Policy").Single());
+        Assert.Equal("nosniff", response.Headers.GetValues("X-Content-Type-Options").Single());
+    }
+
+    [Fact]
+    public void DataDirectorySettings_ReplaceProgramFolderSettings_ButNotEnvironment()
+    {
+        var root = Directory.CreateTempSubdirectory("mailrouter-root-").FullName;
+        var data = Directory.CreateTempSubdirectory("mailrouter-data-").FullName;
+        try
+        {
+            File.WriteAllText(Path.Combine(root, "appsettings.json"), """{ "A": "programm", "NurProgramm": "x", "C": "programm" }""");
+            var configuration = new ConfigurationManager();
+            configuration.SetBasePath(root);
+            configuration.AddJsonFile("appsettings.json");
+            configuration.AddInMemoryCollection(new Dictionary<string, string?> { ["C"] = "umgebung" });
+
+            Assert.False(DataDirectorySettings.Use(configuration, data, root));
+            File.WriteAllText(Path.Combine(data, "appsettings.json"), """{ "A": "daten", "C": "daten" }""");
+            Assert.True(DataDirectorySettings.Use(configuration, data, root));
+
+            Assert.Equal("daten", configuration["A"]);
+            Assert.Null(configuration["NurProgramm"]);
+            Assert.Equal("umgebung", configuration["C"]);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+            Directory.Delete(data, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Endpoints_RequireCertificate_UnlessHttpIsAllowed()
+    {
+        var empty = new ConfigurationBuilder().Build();
+        var urls = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Urls"] = "http://localhost:5080" }).Build();
+
+        var error = Assert.Throws<InvalidOperationException>(() => WebEndpoints.Decide(empty, new WebOptions()));
+        Assert.Contains("Web:CertificateThumbprint", error.Message, StringComparison.Ordinal);
+        Assert.Equal(EndpointMode.Http, WebEndpoints.Decide(empty, new WebOptions { AllowHttp = true }));
+        Assert.Equal(EndpointMode.Https, WebEndpoints.Decide(empty, new WebOptions { CertificateThumbprint = "ab12", AllowHttp = true }));
+        Assert.Equal(EndpointMode.Configured, WebEndpoints.Decide(urls, new WebOptions()));
+        Assert.Equal("3A1F00BC", WebEndpoints.NormalizeThumbprint("\u200e3a 1f 00 bc"));
     }
 
     [Fact]

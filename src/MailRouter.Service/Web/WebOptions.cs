@@ -9,6 +9,21 @@ public sealed class WebOptions
     public List<string> AdminGroups { get; } = [];
 
     /// <summary>
+    /// Fingerabdruck des Zertifikats für HTTPS aus „Lokaler Computer → Eigene Zertifikate“. Das Dienstkonto braucht
+    /// Leserecht auf den privaten Schlüssel.
+    /// </summary>
+    public string? CertificateThumbprint { get; set; }
+
+    /// <summary>Port für HTTPS (Standard 443).</summary>
+    public int HttpsPort { get; set; } = 443;
+
+    /// <summary>Nur für Testserver: Weboberfläche ohne Zertifikat über HTTP anbieten.</summary>
+    public bool AllowHttp { get; set; }
+
+    /// <summary>Port für HTTP, wenn <see cref="AllowHttp"/> gesetzt ist (Standard 5080).</summary>
+    public int HttpPort { get; set; } = 5080;
+
+    /// <summary>
     /// Nur für die Entwicklung (Umgebung „Development“): feste Testperson statt Windows-Anmeldung.
     /// </summary>
     public DevUserOptions? DevUser { get; set; }

@@ -23,6 +23,13 @@ if (args.Length == 2 && args[0] == "protect")
 }
 
 var builder = WebApplication.CreateBuilder(args);
+
+// Datenordner (Datenbank, Schlüssel, Konfiguration des Servers), getrennt vom Programmordner.
+var dataDirectory = DataPaths.ResolveDataDirectory(
+    builder.Configuration[DataPaths.ConfigurationKey], builder.Environment.ContentRootPath, builder.Environment.IsDevelopment());
+Directory.CreateDirectory(dataDirectory);
+DataDirectorySettings.Use(builder.Configuration, dataDirectory, builder.Environment.ContentRootPath);
+
 builder.Services.AddWindowsService(o => o.ServiceName = "MailRouter");
 if (OperatingSystem.IsWindows())
 {
@@ -37,7 +44,7 @@ builder.Services.AddSingleton(SecretProtectors.Create(machineScope: true));
 builder.Services.AddSingleton(TimeProvider.System);
 
 builder.Services.AddDbContextFactory<MailRouterDbContext>(db =>
-    db.UseSqlite(builder.Configuration.GetConnectionString("MailRouter") ?? "Data Source=mailrouter.db"));
+    db.UseSqlite(DataPaths.ResolveConnectionString(builder.Configuration.GetConnectionString("MailRouter"), dataDirectory)));
 
 // Verarbeitung
 builder.Services.AddSingleton(sp => options.Ai.ToOptions(sp.GetRequiredService<ISecretProtector>()));
@@ -56,16 +63,18 @@ if (options.WorkerEnabled)
 
 // Weboberfläche
 var webOptions = builder.Configuration.GetSection(WebOptions.SectionName).Get<WebOptions>() ?? new WebOptions();
+WebEndpoints.Configure(builder, webOptions);
+builder.WebHost.ConfigureKestrel(kestrel => kestrel.AddServerHeader = false);
 _ = builder.Environment.IsDevelopment() && webOptions.DevUser is not null
     ? builder.Services.AddAuthentication(DevAuthenticationHandler.SchemeName)
         .AddScheme<AuthenticationSchemeOptions, DevAuthenticationHandler>(DevAuthenticationHandler.SchemeName, null)
     : builder.Services.AddAuthentication(NegotiateDefaults.AuthenticationScheme).AddNegotiate();
 builder.Services.AddAuthorization(o => o.FallbackPolicy = o.DefaultPolicy);
 
-// Schlüssel für Sitzungs- und Formularschutz im Installationsordner, damit sie Neustarts überstehen.
+// Schlüssel für Sitzungs- und Formularschutz im Datenordner, damit sie Neustarts überstehen.
 var dataProtection = builder.Services.AddDataProtection()
     .SetApplicationName("MailRouter")
-    .PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(builder.Environment.ContentRootPath, "keys")));
+    .PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(dataDirectory, "keys")));
 if (OperatingSystem.IsWindows())
 {
     dataProtection.ProtectKeysWithDpapi(protectToLocalMachine: true);
@@ -97,11 +106,21 @@ if (!app.Environment.IsDevelopment())
     app.UseHsts();
 }
 
+// Schutz gegen Einbetten in fremde Seiten (Clickjacking) und MIME-Sniffing. Die Kopfzeile
+// „Content-Security-Policy: frame-ancestors“ setzt Blazor selbst (siehe MapRazorComponents unten).
+app.Use((context, next) =>
+{
+    var headers = context.Response.Headers;
+    headers.XFrameOptions = "DENY";
+    headers.XContentTypeOptions = "nosniff";
+    return next(context);
+});
+
 app.UseAuthentication();
 app.UseAuthorization();
 app.UseAntiforgery();
 app.MapStaticAssets();
-app.MapRazorComponents<App>().AddInteractiveServerRenderMode();
+app.MapRazorComponents<App>().AddInteractiveServerRenderMode(o => o.ContentSecurityFrameAncestorsPolicy = "'none'");
 
 await app.RunAsync();
 

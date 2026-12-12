@@ -1,7 +1,8 @@
 # Prüft jeden Pull Request (und Pushes auf main).
 # Die eigentlichen Prüfungen stehen in .pre-commit-config.yaml und lassen sich
 # lokal genauso ausführen. Der Job "dotnet" baut die Lösung, prüft die
-# Formatierung und führt die Tests aus.
+# Formatierung und führt die Tests aus. Die beiden Windows-Jobs prüfen die
+# Installationsskripte und spielen die Installation als Dienst komplett durch.
 name: PR-Checks
 
 on:
@@ -84,3 +85,246 @@ jobs:
 
       - name: Tests
         run: dotnet test --solution MailRouter.slnx --no-build --configuration Release
+
+  windows:
+    name: Windows (PowerShell-Skripte)
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Repository auschecken
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: PSScriptAnalyzer
+        run: |
+          Install-Module PSScriptAnalyzer -RequiredVersion 1.24.0 -Scope CurrentUser -Force
+          $findings = Invoke-ScriptAnalyzer -Path deploy/windows -Recurse `
+            -Settings deploy/windows/PSScriptAnalyzerSettings.psd1
+          $findings | Format-Table -AutoSize -Wrap | Out-String -Width 200
+          if ($findings) { exit 1 }
+
+      - name: Syntax unter Windows PowerShell 5.1
+        shell: powershell
+        run: |
+          $bad = 0
+          Get-ChildItem deploy/windows -Recurse -Include *.ps1, *.psm1 | ForEach-Object {
+            $tokens = $null; $errors = $null
+            $parser = [System.Management.Automation.Language.Parser]
+            [void]$parser::ParseFile($_.FullName, [ref]$tokens, [ref]$errors)
+            foreach ($e in $errors) {
+              $bad++
+              "$($e.Extent.File):$($e.Extent.StartLineNumber): $($e.Message)"
+            }
+            # Windows PowerShell 5.1 liest Umlaute nur mit BOM richtig
+            $bytes = [IO.File]::ReadAllBytes($_.FullName)
+            if ($bytes[0] -ne 0xEF -or $bytes[1] -ne 0xBB -or $bytes[2] -ne 0xBF) {
+              $bad++
+              "$($_.FullName): UTF-8-BOM fehlt"
+            }
+          }
+          Import-Module ./deploy/windows/MailRouter.Deploy.psm1 -Force
+          Get-MailRouterDefault | Format-List
+          exit $bad
+
+  windows-install:
+    # Komplette Probe-Installation so nah am Server wie ohne AD möglich: lokales
+    # Dienstkonto ohne Adminrechte (wie der Start ohne gMSA), selbst signiertes
+    # Zertifikat, echter Windows-Dienst, echtes Ereignisprotokoll. Jeder
+    # Installationsschritt wird einzeln ausgeführt und danach mit
+    # Test-MailRouter.ps1 geprüft. gMSA, AD-Gruppen und Exchange bleiben für die
+    # Abnahme auf dem Server.
+    name: Windows (Probe-Installation)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        # Wie auf dem Server: Windows PowerShell 5.1
+        shell: powershell
+    env:
+      SVC_USER: mailrouter-svc
+      INSTALL_DIR: C:\Program Files\MailRouter
+      DATA_DIR: C:\ProgramData\MailRouter
+      HTTPS_PORT: "8443"
+    steps:
+      - name: Repository auschecken
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: .NET einrichten
+        uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+
+      - name: Veröffentlichen (wie für den Server)
+        run: >-
+          dotnet publish src/MailRouter.Service -c Release -r win-x64 --self-contained
+          -o "$env:RUNNER_TEMP\publish"
+
+      - name: Dienstkonto und Zertifikat anlegen
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # Zufälliges Kennwort je Lauf, im Log maskiert
+          $pw = 'Mr1!' + [guid]::NewGuid().ToString('N')
+          Write-Host "::add-mask::$pw"
+          # Normales lokales Konto ohne Adminrechte (vertritt das Dienstkonto der Domäne)
+          New-LocalUser -Name $env:SVC_USER -Password (ConvertTo-SecureString $pw -AsPlainText -Force) `
+            -PasswordNeverExpires -AccountNeverExpires -Description 'MailRouter CI' | Out-Null
+
+          # Selbst signiertes Zertifikat für "localhost"; der Server vertraut ihm über
+          # "Vertrauenswürdige Stammzertifizierungsstellen"
+          $cert = New-SelfSignedCertificate -DnsName localhost -CertStoreLocation Cert:\LocalMachine\My
+          $cer = Join-Path $env:RUNNER_TEMP 'mailrouter-ci.cer'
+          Export-Certificate -Cert $cert -FilePath $cer | Out-Null
+          Import-Certificate -FilePath $cer -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
+          Add-Content -LiteralPath $env:GITHUB_ENV -Encoding UTF8 `
+            -Value "SVC_PASSWORD=$pw", "CERT_THUMBPRINT=$($cert.Thumbprint)"
+
+      - name: "Schritt 1: Install-MailRouterProgram.ps1"
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dirs = @{ InstallDir = $env:INSTALL_DIR; DataDir = $env:DATA_DIR }
+          & ./deploy/windows/Install-MailRouterProgram.ps1 -Source "$env:RUNNER_TEMP\publish" `
+            -InstallDir $env:INSTALL_DIR
+          & ./deploy/windows/Test-MailRouter.ps1 @dirs -Until A
+          if ($LASTEXITCODE -ne 0) { throw "Abnahme A: $LASTEXITCODE Fehler" }
+          if (Test-Path "$env:INSTALL_DIR\appsettings.Development.json") {
+            throw 'Entwicklungskonfiguration ausgeliefert.'
+          }
+
+      - name: "Schritt 2: Initialize-MailRouterDataDir.ps1"
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $account = ".\$env:SVC_USER"
+          $dirs = @{ InstallDir = $env:INSTALL_DIR; DataDir = $env:DATA_DIR }
+          & ./deploy/windows/Initialize-MailRouterDataDir.ps1 @dirs -ServiceAccount $account
+          # Erneut ausgeführt: nichts geht kaputt, vorhandene Konfiguration bleibt
+          Add-Content -LiteralPath "$env:DATA_DIR\appsettings.json" -Value ' '
+          $before = (Get-FileHash "$env:DATA_DIR\appsettings.json").Hash
+          & ./deploy/windows/Initialize-MailRouterDataDir.ps1 @dirs -ServiceAccount $account
+          if ((Get-FileHash "$env:DATA_DIR\appsettings.json").Hash -ne $before) {
+            throw 'Vorhandene appsettings.json wurde überschrieben.'
+          }
+
+          # Noch kein Zertifikat eingestellt: Abschnitt B muss genau das melden, C ist in Ordnung
+          & ./deploy/windows/Test-MailRouter.ps1 @dirs -Until C
+          if ($LASTEXITCODE -ne 1) { throw "Abnahme bis C ohne Zertifikat: $LASTEXITCODE Fehler statt 1" }
+          (Get-Acl -LiteralPath $env:DATA_DIR).Access |
+            Format-Table IdentityReference, FileSystemRights, IsInherited -AutoSize
+          # Der erwartete Fehler der Abnahme darf den Schritt nicht scheitern lassen
+          $global:LASTEXITCODE = 0
+
+      - name: Ohne Zertifikat startet der Dienst nicht
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $account = ".\$env:SVC_USER"
+          $pw = ConvertTo-SecureString $env:SVC_PASSWORD -AsPlainText -Force
+          $cred = New-Object Management.Automation.PSCredential $account, $pw
+          $started = $true
+          try {
+            & ./deploy/windows/Register-MailRouterService.ps1 -InstallDir $env:INSTALL_DIR -DataDir $env:DATA_DIR `
+              -ServiceAccount $account -Credential $cred
+          }
+          catch {
+            $started = $false
+            Write-Host "Erwartet: $($_.Exception.Message)"
+          }
+          if ($started) { throw 'Der Dienst ist ohne Zertifikat gestartet.' }
+          $global:LASTEXITCODE = 0
+
+      - name: "Schritt 3: Set-MailRouterHttps.ps1"
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $account = ".\$env:SVC_USER"
+          # Fingerabdruck mit Leerzeichen, wie aus der Zertifikatsanzeige kopiert
+          $spaced = ($env:CERT_THUMBPRINT -replace '(..)', '$1 ').Trim()
+          & ./deploy/windows/Set-MailRouterHttps.ps1 -DataDir $env:DATA_DIR -ServiceAccount $account `
+            -CertificateThumbprint $spaced -Port $env:HTTPS_PORT -OpenFirewall
+          Select-String -LiteralPath "$env:DATA_DIR\appsettings.json" -Pattern 'Thumbprint|HttpsPort|AllowHttp'
+          & ./deploy/windows/Test-MailRouter.ps1 -InstallDir $env:INSTALL_DIR -DataDir $env:DATA_DIR `
+            -Until C
+          if ($LASTEXITCODE -ne 0) { throw "Abnahme bis C: $LASTEXITCODE Fehler" }
+
+      - name: "Schritt 4: Register-MailRouterService.ps1 und Abnahme"
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $account = ".\$env:SVC_USER"
+          $pw = ConvertTo-SecureString $env:SVC_PASSWORD -AsPlainText -Force
+          $cred = New-Object Management.Automation.PSCredential $account, $pw
+          & ./deploy/windows/Register-MailRouterService.ps1 -InstallDir $env:INSTALL_DIR -DataDir $env:DATA_DIR `
+            -ServiceAccount $account -Credential $cred
+          & ./deploy/windows/Test-MailRouter.ps1 -InstallDir $env:INSTALL_DIR -DataDir $env:DATA_DIR
+          if ($LASTEXITCODE -ne 0) { throw "Abnahme: $LASTEXITCODE Fehler" }
+
+      - name: Ablageorte, Rechte und Kopfzeilen prüfen
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Get-ChildItem -LiteralPath $env:DATA_DIR | Format-Table Name, Length -AutoSize
+          foreach ($name in 'mailrouter.db', 'keys', 'appsettings.json') {
+            if (-not (Test-Path "$env:DATA_DIR\$name")) { throw "$name fehlt im Datenordner." }
+          }
+          # Das Dienstkonto hat im Programmordner keine eigenen Rechte (nur Lesen über "Benutzer")
+          $explicit = (Get-Acl -LiteralPath $env:INSTALL_DIR).Access |
+            Where-Object { -not $_.IsInherited -and "$($_.IdentityReference)" -match "$env:SVC_USER$" }
+          if ($explicit) { throw 'Das Dienstkonto hat eigene Rechte im Programmordner.' }
+
+          $request = [Net.HttpWebRequest]::Create("https://localhost:$env:HTTPS_PORT/")
+          $request.UseDefaultCredentials = $true
+          $response = $request.GetResponse()
+          $headers = $response.Headers
+          $body = (New-Object IO.StreamReader $response.GetResponseStream()).ReadToEnd()
+          $response.Close()
+          "X-Frame-Options: $($headers['X-Frame-Options'])"
+          "Content-Security-Policy: $($headers['Content-Security-Policy'])"
+          "X-Content-Type-Options: $($headers['X-Content-Type-Options'])"
+          "Strict-Transport-Security: $($headers['Strict-Transport-Security'])"
+          "Server: $($headers['Server'])"
+          if ($headers['X-Frame-Options'] -ne 'DENY') { throw 'X-Frame-Options fehlt.' }
+          if ($headers['Content-Security-Policy'] -notmatch "frame-ancestors 'none'") {
+            throw 'frame-ancestors fehlt.'
+          }
+          if ($headers['X-Content-Type-Options'] -ne 'nosniff') { throw 'nosniff fehlt.' }
+          if ($headers['Server']) { throw 'Server-Kopfzeile wird gesendet.' }
+          if ($body -notmatch 'MailRouter') { throw 'Die Startseite enthält "MailRouter" nicht.' }
+
+      - name: Update - Programm erneut installieren, Daten bleiben
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $account = ".\$env:SVC_USER"
+          $created = (Get-Item "$env:DATA_DIR\mailrouter.db").CreationTimeUtc
+          & ./deploy/windows/Install-MailRouterProgram.ps1 -Source "$env:RUNNER_TEMP\publish" `
+            -InstallDir $env:INSTALL_DIR
+          if ((Get-Service MailRouter).Status -ne 'Running') { throw 'Der Dienst läuft nach dem Update nicht.' }
+          if ((Get-Item "$env:DATA_DIR\mailrouter.db").CreationTimeUtc -ne $created) {
+            throw 'Die Datenbank wurde neu angelegt.'
+          }
+          $settings = "$env:DATA_DIR\appsettings.json"
+          if (-not (Select-String -LiteralPath $settings -Pattern $env:CERT_THUMBPRINT -Quiet)) {
+            throw 'Die Konfiguration im Datenordner wurde überschrieben.'
+          }
+          # Kennwortwechsel bzw. erneutes Einrichten des vorhandenen Dienstes
+          $pw = ConvertTo-SecureString $env:SVC_PASSWORD -AsPlainText -Force
+          $cred = New-Object Management.Automation.PSCredential $account, $pw
+          & ./deploy/windows/Register-MailRouterService.ps1 -InstallDir $env:INSTALL_DIR -DataDir $env:DATA_DIR `
+            -ServiceAccount $account -Credential $cred
+          & ./deploy/windows/Test-MailRouter.ps1 -InstallDir $env:INSTALL_DIR -DataDir $env:DATA_DIR
+          if ($LASTEXITCODE -ne 0) { throw "Abnahme nach Update: $LASTEXITCODE Fehler" }
+
+      - name: Diagnose bei Fehlern
+        if: failure()
+        run: |
+          sc.exe qc MailRouter
+          Get-Service MailRouter -ErrorAction SilentlyContinue | Format-List Name, Status, StartType
+          Get-ChildItem -LiteralPath $env:DATA_DIR -ErrorAction SilentlyContinue | Format-Table Name, Length -AutoSize
+          Get-ChildItem "$env:SystemRoot\System32\mailrouter.db*" -ErrorAction SilentlyContinue
+          Select-String -LiteralPath "$env:DATA_DIR\appsettings.json" -Pattern 'Thumbprint|Port|AllowHttp' `
+            -ErrorAction SilentlyContinue
+          $since = @{ LogName = 'Application'; StartTime = (Get-Date).AddMinutes(-30) }
+          Get-WinEvent -FilterHashtable $since -MaxEvents 200 |
+            Where-Object { $_.ProviderName -in 'MailRouter', '.NET Runtime', 'Application Error' } |
+            Select-Object -First 15 |
+            ForEach-Object { "--- $($_.TimeCreated) [$($_.ProviderName)] $($_.LevelDisplayName)`n$($_.Message)" }

@@ -79,8 +79,7 @@ tests/
   MailRouter.Core.Tests/                                                                        ✓
   MailRouter.Infrastructure.Tests/   inkl. Ende-zu-Ende gegen Test-Mailserver                   ✓
   MailRouter.Service.Tests/          Weboberfläche (Anmeldung, Seiten, Regel-Editor)            ✓
-deploy/
-  Install-MailRouter.ps1      Dienst einrichten/aktualisieren                                   ✓
+deploy/windows/               Installation in einzelnen Schritten und Abnahme                   ✓
 ```
 
 ## Regeln
@@ -237,6 +236,12 @@ Seiten:
 - Läuft als **Windows-Dienst** unter einem eigenen Dienstkonto.
 - **Zugangsdaten** (Postfächer, KI-Schlüssel) liegen nicht im Repository und
   nicht im Klartext in der Datenbank (Verschlüsselung per Windows DPAPI).
+- **Programm und Daten getrennt:** Das Programm liegt unter
+  `C:\Program Files\MailRouter` (Dienstkonto nur lesend), Konfiguration,
+  Datenbank und Schlüssel unter `C:\ProgramData\MailRouter` (nur SYSTEM,
+  Administratoren und Dienstkonto).
+- Die Weboberfläche läuft nur über **HTTPS**; ohne Zertifikat startet der
+  Dienst nicht (Ausnahme für Testserver einstellbar).
 - Das Routing-Protokoll speichert **Metadaten und die KI-Antwort**, aber keine
   Mailinhalte. Einträge werden nach **7 Tagen** automatisch gelöscht
   (einstellbar).

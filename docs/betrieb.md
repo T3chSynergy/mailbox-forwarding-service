@@ -1,8 +1,8 @@
 # Betrieb und Einrichtung
 
 Diese Anleitung beschreibt, wie der MailRouter auf einem Windows Server
-eingerichtet wird. Postfächer und Regeln stehen vorerst in `appsettings.json`;
-mit der Weboberfläche wandern sie in die Datenbank.
+eingerichtet wird: Voraussetzungen in Exchange, Installation in einzelnen
+Schritten, Konfiguration, Abnahme und Fehlersuche.
 
 ## Voraussetzungen in Exchange (On-Premises)
 
@@ -32,6 +32,45 @@ mit der Weboberfläche wandern sie in die Datenbank.
    IP, Name und Server sind Beispiele. Alternativ mit Anmeldung über das
    Dienstkonto (`Smtp:Username`), dann braucht das Konto die Rechte.
 
+## Überblick
+
+| Ort | Inhalt | Rechte |
+| --- | --- | --- |
+| `C:\Program Files\MailRouter` | Programm. Wird bei jedem Update überschrieben. | Dienstkonto nur lesend (Standardrechte) |
+| `C:\ProgramData\MailRouter` | `appsettings.json` (gilt auf dem Server), Datenbank `mailrouter.db`, Ordner `keys` (Sitzungsschutz) | nur SYSTEM, Administratoren und das Dienstkonto; keine Vererbung |
+
+Die Installation besteht aus einzelnen Skripten unter `deploy/windows`. Jeder
+Schritt lässt sich für sich ausführen, wiederholen und mit
+`Test-MailRouter.ps1` prüfen:
+
+| Schritt | Skript | Braucht |
+| --- | --- | --- |
+| 1 | `Install-MailRouterProgram.ps1`: Programm kopieren (auch für Updates) | veröffentlichtes Programm |
+| 2 | `Initialize-MailRouterDataDir.ps1`: Datenordner, Rechte, `appsettings.json`, Ereignisquelle, Recht „Anmelden als Dienst“ | Name des Dienstkontos |
+| 3 | `Set-MailRouterHttps.ps1`: Zertifikat für die Weboberfläche | Fingerabdruck des Zertifikats |
+| 4 | `Register-MailRouterService.ps1`: Dienst einrichten und starten | Kennwort des Dienstkontos (nicht bei gMSA) |
+| Abnahme | `Test-MailRouter.ps1`: prüft alles, ändert nichts | – |
+
+Alle Skripte laufen in einer PowerShell „Als Administrator“ (Windows
+PowerShell 5.1) und nutzen ohne Angabe die Ordner aus der Tabelle oben
+(`-InstallDir`, `-DataDir`).
+
+## Dienstkonto
+
+Der Dienst läuft unter einem eigenen Konto ohne Adminrechte. Für den Anfang
+reicht ein **normales Domänenkonto mit Kennwort** (z. B. `FIRMA\svc-mailrouter`,
+Kennwort läuft nicht ab); später kann es ein gMSA werden
+(`FIRMA\gmsa-mailrouter$`), siehe [Umstieg auf gMSA](#umstieg-auf-gmsa).
+
+- Das Recht „Anmelden als Dienst“ vergibt Schritt 2 in der lokalen
+  Sicherheitsrichtlinie. Wird es per Gruppenrichtlinie verwaltet, das Konto
+  dort eintragen.
+- Das Kennwort wird nur in Schritt 4 abgefragt und von Windows beim Dienst
+  gespeichert. **Nach einem Kennwortwechsel** Schritt 4 erneut ausführen, sonst
+  startet der Dienst beim nächsten Neustart nicht mehr (Fehler 1069).
+- Für die IMAP-Anmeldung an Exchange (Vollzugriff auf die Quellpostfächer,
+  siehe oben) kann dasselbe Konto dienen oder ein eigenes.
+
 ## Installation
 
 Auf dem Build-Rechner veröffentlichen:
@@ -40,53 +79,121 @@ Auf dem Build-Rechner veröffentlichen:
 dotnet publish src/MailRouter.Service -c Release -r win-x64 --self-contained -o publish
 ```
 
-Den Ordner `publish` und `deploy/Install-MailRouter.ps1` auf den Server
-kopieren und als Administrator ausführen:
+Den Ordner `publish` und `deploy/windows` auf den Server kopieren. Dann in
+`deploy\windows`:
 
 ```powershell
-.\Install-MailRouter.ps1 -Source .\publish -ServiceAccount "DOMAENE\svc-mailrouter$"
+# Schritt 1: Programm
+.\Install-MailRouterProgram.ps1 -Source C:\Temp\publish
+.\Test-MailRouter.ps1 -Until A
+
+# Schritt 2: Datenordner und Rechte
+.\Initialize-MailRouterDataDir.ps1 -ServiceAccount 'FIRMA\svc-mailrouter'
+#   jetzt C:\ProgramData\MailRouter\appsettings.json anpassen (siehe Konfiguration)
+
+# Schritt 3: HTTPS
+.\Set-MailRouterHttps.ps1 -ServiceAccount 'FIRMA\svc-mailrouter' -CertificateThumbprint '<Fingerabdruck>' -OpenFirewall
+.\Test-MailRouter.ps1 -Until C
+
+# Schritt 4: Dienst (fragt das Kennwort des Dienstkontos ab)
+.\Register-MailRouterService.ps1 -ServiceAccount 'FIRMA\svc-mailrouter'
+
+# Abnahme
+.\Test-MailRouter.ps1
 ```
 
-Das Skript installiert nach `C:\Program Files\MailRouter`, richtet den Dienst
-„MailRouter“ mit automatischem Neustart ein und behält bei Updates eine
-vorhandene `appsettings.json` und die Datenbank. Die Datenbank (`mailrouter.db`)
-wird beim ersten Start angelegt und bei Updates automatisch migriert.
+`Test-MailRouter.ps1` meldet je Punkt „OK“ oder „FEHLER“ mit einem Hinweis,
+welcher Schritt fehlt. Mit `-Until A` bis `-Until G` endet die Prüfung nach dem
+jeweiligen Abschnitt:
+
+| Abschnitt | Prüft |
+| --- | --- |
+| A | Programm im Programmordner |
+| B | Datenordner: Rechte ohne Vererbung, `appsettings.json` gültig, Zertifikat eingestellt und gültig |
+| C | Ereignisquelle „MailRouter“ |
+| D | Dienst: Konto, Recht „Anmelden als Dienst“, läuft |
+| E | Datenbank liegt im Datenordner (nicht im Programmordner oder unter `C:\Windows\System32`) |
+| F | Weboberfläche antwortet, weist ohne Anmeldung ab und lässt mit Windows-Anmeldung hinein |
+| G | Keine Fehler des Dienstes im Ereignisprotokoll seit seinem letzten Start (höchstens die letzte Stunde) |
+
+Die Datenbank wird beim ersten Start angelegt und bei Updates automatisch
+migriert.
+
+### Update
+
+```powershell
+.\Install-MailRouterProgram.ps1 -Source C:\Temp\publish
+.\Test-MailRouter.ps1
+```
+
+Das Skript stoppt den Dienst, kopiert das Programm und startet ihn wieder.
+`appsettings.json`, Datenbank und Schlüssel im Datenordner bleiben unverändert.
+Neue Einstellungen einer Version stehen in der Vorlage
+`C:\Program Files\MailRouter\appsettings.json` und werden bei Bedarf von Hand in
+die Datei im Datenordner übernommen; ohne Eintrag gilt die Vorgabe.
+
+### Umstieg auf gMSA
+
+1. gMSA im AD anlegen und für den Server freigeben.
+2. Schritt 2 mit dem gMSA wiederholen (setzt die Rechte am Datenordner neu):
+   `.\Initialize-MailRouterDataDir.ps1 -ServiceAccount 'FIRMA\gmsa-mailrouter$'`
+3. Schritt 3 mit dem gMSA wiederholen (Leserecht auf den privaten Schlüssel).
+4. Schritt 4 mit dem gMSA wiederholen (ohne Kennwort).
+5. Den SPN für die Oberfläche auf das gMSA umtragen.
+
+An den Postfächern ändert sich nichts: Die IMAP-Anmeldung braucht weiterhin ein
+Konto mit Kennwort, weil sich ein gMSA per IMAP nicht anmelden kann.
+
+Die verschlüsselten Zugangsdaten bleiben lesbar, weil sie an den Server
+gebunden sind und nicht an das Konto (siehe [Zugangsdaten](#zugangsdaten)).
+
+### Deinstallation
+
+```powershell
+Stop-Service MailRouter; sc.exe delete MailRouter
+Remove-Item -Recurse 'C:\Program Files\MailRouter'
+# Konfiguration und Datenbank nur löschen, wenn sie nicht mehr gebraucht werden:
+# Remove-Item -Recurse C:\ProgramData\MailRouter
+```
 
 ## Weboberfläche
 
-Die Oberfläche läuft im Dienst selbst, standardmäßig auf Port 5080
-(`"Urls": "http://*:5080"` in `appsettings.json`). Anmeldung per
-Windows-Anmeldung (Kerberos, ersatzweise NTLM); Browser im Intranet melden sich
-ohne Passwortabfrage an, wenn die Adresse in der Zone „Lokales Intranet“ liegt.
+Die Oberfläche läuft im Dienst selbst, **über HTTPS auf Port 443**. Anmeldung
+per Windows-Anmeldung (Kerberos, ersatzweise NTLM); Browser im Intranet melden
+sich ohne Passwortabfrage an, wenn die Adresse in der Zone „Lokales Intranet“
+liegt.
 
-- **Firewall:** eingehend TCP 5080 (bzw. 443) auf dem Server freigeben.
+- **Zertifikat:** Ein Zertifikat für den DNS-Namen der Oberfläche (z. B.
+  `mailrouter.example.org`) mit privatem Schlüssel unter „Lokaler Computer →
+  Eigene Zertifikate“ ablegen. `Set-MailRouterHttps.ps1` prüft es, gibt dem
+  Dienstkonto Leserecht auf den privaten Schlüssel und trägt den Fingerabdruck
+  in `appsettings.json` ein (`Web:CertificateThumbprint`, Port in
+  `Web:HttpsPort`). **Nach einem Zertifikatswechsel** das Skript mit dem neuen
+  Fingerabdruck ausführen und den Dienst neu starten.
+- **Ohne Zertifikat startet der Dienst nicht**, weil in der Oberfläche
+  Postfach-Kennwörter eingegeben werden. Nur für einen Testserver:
+  `.\Set-MailRouterHttps.ps1 -ServiceAccount … -AllowHttp` (HTTP auf Port 5080).
+- **Firewall:** `-OpenFirewall` legt die eingehende Regel „MailRouter
+  Weboberfläche“ für den Port an.
 - **Kerberos:** für den DNS-Namen, unter dem die Oberfläche erreichbar ist, einen
   SPN auf dem Dienstkonto eintragen, z. B.
-  `setspn -S HTTP/mailrouter.example.org DOMAENE\svc-mailrouter$`. Ohne SPN
+  `setspn -S HTTP/mailrouter.example.org DOMAENE\svc-mailrouter`. Ohne SPN
   fällt die Anmeldung auf NTLM zurück.
-- **HTTPS (empfohlen):** Zertifikat aus dem Zertifikatsspeicher des Servers
-  einbinden, statt `Urls`:
-
-  ```json
-  "Kestrel": {
-    "Endpoints": {
-      "Https": {
-        "Url": "https://*:443",
-        "Certificate": { "Subject": "mailrouter.example.org", "Store": "My", "Location": "LocalMachine" }
-      }
-    }
-  }
-  ```
-
-  Das Dienstkonto braucht Leserechte auf den privaten Schlüssel des Zertifikats.
 - **Administration:** wer Bereiche, AD-Gruppen und Postfächer verwalten darf,
   steht in `Web:AdminGroups` (AD-Gruppen im Format `DOMAENE\Gruppe`). Alle
   anderen Rechte vergibt die Administration in der Oberfläche: je Bereich
   AD-Gruppen mit der Rolle „Lesen“ oder „Regelverwaltung“.
-- Die Schlüssel für den Sitzungsschutz liegen im Unterordner `keys`
+- Die Oberfläche lässt sich nicht in fremde Seiten einbetten
+  (`X-Frame-Options: DENY`, `frame-ancestors 'none'`).
+- Die Schlüssel für den Sitzungsschutz liegen im Datenordner unter `keys`
   (per DPAPI verschlüsselt).
 
 ## Konfiguration (`appsettings.json`)
+
+Es gilt die Datei im Datenordner, `C:\ProgramData\MailRouter\appsettings.json`.
+Sie ersetzt die Vorlage im Programmordner vollständig; das Dienstkonto darf sie
+nur lesen. Der Datenordner selbst steht in der Kommandozeile des Dienstes
+(`--DataDirectory`, gesetzt von Schritt 4).
 
 | Einstellung | Bedeutung |
 | --- | --- |
@@ -100,6 +207,9 @@ ohne Passwortabfrage an, wenn die Adresse in der Zone „Lokales Intranet“ lie
 | `Mailboxes[]` | Nur für die **einmalige Übernahme** beim ersten Start (solange die Datenbank keine Postfächer hat). Danach werden Postfächer und Regeln in der Weboberfläche gepflegt. |
 | `WorkerEnabled` | Abholung an (Standard). Aus = nur Weboberfläche |
 | `Web:AdminGroups` | AD-Gruppen mit Zugriff auf die Administration |
+| `Web:CertificateThumbprint`, `Web:HttpsPort` | Zertifikat und Port der Oberfläche (setzt `Set-MailRouterHttps.ps1`) |
+| `Web:AllowHttp` | Nur Testserver: HTTP auf Port 5080 ohne Zertifikat |
+| `ConnectionStrings:MailRouter` | Datenbankdatei; ein Name ohne Pfad liegt im Datenordner |
 
 Je Postfach (in der Oberfläche unter Administration bzw. Regeln, bei der
 Übernahme aus `Mailboxes[]` gleichnamig):
@@ -135,6 +245,21 @@ Klartext-Wert (`Password`, `ApiKey`) ist nur für Tests gedacht.
 IMAP-Passwörter, die in der Oberfläche eingegeben werden, verschlüsselt der
 Dienst selbst auf dieselbe Weise; sie werden nie wieder angezeigt.
 
+Die Verschlüsselung ist an den **Server** gebunden, nicht an das Dienstkonto:
+Die Werte sind auf einem anderen Rechner wertlos, auf diesem Server aber für
+jeden Prozess entschlüsselbar, der die Dateien lesen kann. Deshalb liegen
+`appsettings.json` und die Datenbank im Datenordner, den außer SYSTEM,
+Administratoren und dem Dienstkonto niemand lesen darf. Ein Wechsel des
+Dienstkontos oder seines Kennworts macht die Werte nicht unlesbar.
+
+## Datensicherung
+
+In die Sicherung gehört der Datenordner `C:\ProgramData\MailRouter`
+(`appsettings.json`, `mailrouter.db`, `keys`). Wird der Server neu aufgesetzt,
+lassen sich die verschlüsselten Zugangsdaten nicht mehr lesen: IMAP-Passwörter
+in der Oberfläche neu eingeben, `ApiKeyProtected` und `PasswordProtected` mit
+`protect` neu erzeugen.
+
 ## Erster Einsatz
 
 1. In der Administration einen Bereich anlegen, die AD-Gruppen des Bereichs
@@ -153,3 +278,30 @@ Dienst selbst auf dieselbe Weise; sie werden nie wieder angezeigt.
   Auffangregel) und Routing-Protokoll mit den geprüften Regeln je Mail. Status:
   Umgeleitet, Auffangregel, Testmodus, Zurückgestellt (KI nicht erreichbar),
   Fehler (wird erneut versucht), Fehlgeschlagen, Schleife.
+
+## Fehlersuche
+
+Erster Schritt ist immer `.\Test-MailRouter.ps1`; es nennt den Abschnitt, der
+nicht stimmt. Meldungen des Dienstes stehen im Ereignisprotokoll „Anwendung“
+(Quelle „MailRouter“, Startfehler unter „.NET Runtime“).
+
+| Anzeichen | Ursache und Abhilfe |
+| --- | --- |
+| Dienst startet nicht, Meldung „kein Zertifikat eingestellt“ | Schritt 3 fehlt: `Set-MailRouterHttps.ps1` |
+| Dienst startet nicht, Fehler 1069 „Anmeldung fehlgeschlagen“ | Kennwort des Dienstkontos falsch oder geändert, oder das Recht „Anmelden als Dienst“ fehlt (GPO): Schritt 4 bzw. Schritt 2 erneut ausführen |
+| „Zum Zertifikat … fehlt der private Schlüssel“ | Das Dienstkonto darf den privaten Schlüssel nicht lesen: Schritt 3 erneut ausführen |
+| Dienst startet nicht nach einer Änderung an `appsettings.json` | JSON fehlerhaft (Komma, Anführungszeichen); `Test-MailRouter.ps1 -Until B` prüft das |
+| Browser fragt nach Benutzername und Kennwort | Adresse liegt nicht in der Zone „Lokales Intranet“, oder der SPN fehlt |
+| Angemeldet, aber keine Postfächer sichtbar | Die Person ist in keiner zugeordneten AD-Gruppe; eine neue Gruppenmitgliedschaft wirkt erst nach erneuter Windows-Anmeldung |
+| Browser warnt vor dem Zertifikat | Name in der Adresse steht nicht im Zertifikat, oder die Arbeitsplätze vertrauen der ausstellenden Stelle nicht |
+| Postfach „Konfiguration ungültig“ in der Übersicht | Ziel außerhalb von `AllowedTargetDomains` oder unvollständige Regel; Text steht in der Übersicht und im Ereignisprotokoll |
+
+## Probe-Installation in CI
+
+Der Job „Windows (Probe-Installation)“ führt bei jedem Pull Request alle
+Schritte auf einem Windows-Runner aus: lokales Dienstkonto ohne Adminrechte,
+selbst signiertes Zertifikat, echter Dienst, `Test-MailRouter.ps1` nach jedem
+Schritt, danach ein Update. Er prüft auch, dass der Dienst ohne Zertifikat
+nicht startet und dass die Datenbank im Datenordner landet. Nicht abgedeckt
+sind AD-Gruppen, Kerberos, gMSA und Exchange; das bleibt für die Abnahme auf
+dem Server.
