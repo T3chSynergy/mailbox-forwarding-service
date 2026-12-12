@@ -215,6 +215,8 @@ jobs:
           if ($LASTEXITCODE -ne 1) { throw "Abnahme bis C ohne Zertifikat: $LASTEXITCODE Fehler statt 1" }
           (Get-Acl -LiteralPath $env:DATA_DIR).Access |
             Format-Table IdentityReference, FileSystemRights, IsInherited -AutoSize
+          # Der erwartete Fehler der Abnahme darf den Schritt nicht scheitern lassen
+          $global:LASTEXITCODE = 0
 
       - name: Ohne Zertifikat startet der Dienst nicht
         run: |
@@ -232,6 +234,7 @@ jobs:
             Write-Host "Erwartet: $($_.Exception.Message)"
           }
           if ($started) { throw 'Der Dienst ist ohne Zertifikat gestartet.' }
+          $global:LASTEXITCODE = 0
 
       - name: "Schritt 3: Set-MailRouterHttps.ps1"
         run: |
