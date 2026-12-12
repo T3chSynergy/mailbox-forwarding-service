@@ -65,8 +65,13 @@ info@…        ──►        │           (KI + Zuordnung)       │       
 - Alle 5 Minuten werden die Quellpostfächer abgefragt. Postfächer und Regeln
   stehen in der Datenbank und werden in der Weboberfläche gepflegt; Änderungen
   gelten ab dem nächsten Durchlauf.
-- Die Weboberfläche läuft im selben Dienst (Standard-Port 5080) mit
-  Windows-Anmeldung. Rechte kommen aus AD-Gruppen je Bereich.
+- Die Weboberfläche läuft im selben Dienst über HTTPS mit Windows-Anmeldung.
+  Rechte kommen aus AD-Gruppen je Bereich.
+- Programm und Daten sind getrennt: Konfiguration, Datenbank und Schlüssel
+  liegen unter `C:\ProgramData\MailRouter`, lesbar nur für das Dienstkonto und
+  Administratoren.
+- Die Installation besteht aus einzelnen Skripten (Programm, Datenordner,
+  HTTPS, Dienst) und einer Abnahme, die jeden Schritt prüft.
 - Zugangsdaten werden **nicht im Repository** gespeichert, auf dem Server per
   DPAPI verschlüsselt (siehe [SECURITY.md](SECURITY.md)).
 - Einrichtung, Exchange-Voraussetzungen und Konfiguration:
@@ -108,7 +113,7 @@ ASPNETCORE_ENVIRONMENT=Development dotnet run --project src/MailRouter.Service
 | `src/MailRouter.Infrastructure` | KI-Anbindung (Open WebUI), IMAP-Abholung, SMTP-Umleitung, Verarbeitung je Postfach, Datenbank (SQLite, EF Core), Anwendungsfälle der Oberfläche mit Rechteprüfung |
 | `src/MailRouter.Service` | Windows-Dienst: Abrufschleife, Weboberfläche (Blazor Server, Windows-Anmeldung), Konfiguration, Verschlüsselung von Zugangsdaten |
 | `tests/` | Unit- und Ende-zu-Ende-Tests (xUnit v3) |
-| `deploy/` | Installationsskript für den Windows-Dienst |
+| `deploy/windows` | Installationsskripte für den Windows-Dienst (ein Skript je Schritt) und Abnahme |
 
 ## Mitarbeit
 
@@ -123,7 +128,9 @@ pre-commit run --all-files  # einmalig alle Dateien prüfen
 ```
 
 Zusätzlich baut der CI-Job „Build, Format & Tests (.NET)“ die Lösung, prüft die
-Formatierung und führt alle Tests aus.
+Formatierung und führt alle Tests aus. Zwei Windows-Jobs prüfen die
+Installationsskripte (PSScriptAnalyzer) und spielen die Installation als Dienst
+unter einem lokalen Konto komplett durch.
 
 ## Lizenz
 

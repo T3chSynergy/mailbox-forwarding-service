@@ -50,4 +50,36 @@ public sealed class ConfigurationTests
         Assert.Contains(errors, e => e.Contains("Auffangadresse", StringComparison.Ordinal));
         Assert.Contains(errors, e => e.StartsWith("Regel 'Buchstabe'", StringComparison.Ordinal) && e.Contains("other.example", StringComparison.Ordinal));
     }
+
+    [Fact]
+    public void DataDirectory_IsConfiguredOrContentRootOutsideWindowsService()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "mailrouter-root");
+
+        Assert.Equal(Path.Combine(root, "daten"), DataPaths.ResolveDataDirectory(" daten ", root, isDevelopment: false));
+        Assert.Equal(root, DataPaths.ResolveDataDirectory(null, root, isDevelopment: true));
+        var standard = DataPaths.ResolveDataDirectory(null, root, isDevelopment: false);
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.EndsWith(Path.Combine("ProgramData", "MailRouter"), standard, StringComparison.OrdinalIgnoreCase);
+        }
+        else
+        {
+            Assert.Equal(root, standard);
+        }
+    }
+
+    /// <summary>Ein Windows-Dienst hat System32 als Arbeitsordner; die Datenbank muss trotzdem im Datenordner landen.</summary>
+    [Fact]
+    public void ConnectionString_RelativeFileGoesToDataDirectory()
+    {
+        var data = Path.Combine(Path.GetTempPath(), "mailrouter-data");
+        var absolute = Path.Combine(Path.GetTempPath(), "woanders", "x.db");
+
+        Assert.Equal($"Data Source={Path.Combine(data, "mailrouter.db")}", DataPaths.ResolveConnectionString("Data Source=mailrouter.db", data));
+        Assert.Equal($"Data Source={Path.Combine(data, "mailrouter.db")}", DataPaths.ResolveConnectionString(null, data));
+        Assert.Equal($"Data Source={absolute}", DataPaths.ResolveConnectionString($"Data Source={absolute}", data));
+        Assert.Equal("Data Source=:memory:", DataPaths.ResolveConnectionString("Data Source=:memory:", data));
+        Assert.Contains("Pooling=False", DataPaths.ResolveConnectionString("Data Source=a.db;Pooling=false", data), StringComparison.Ordinal);
+    }
 }
