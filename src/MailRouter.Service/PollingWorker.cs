@@ -66,7 +66,7 @@ internal sealed partial class PollingWorker(
 
         foreach (var (id, mailbox) in await store.LoadActiveAsync(stoppingToken).ConfigureAwait(false))
         {
-            var errors = MailboxValidation.Validate(mailbox, validator);
+            var errors = MailboxValidation.Validate(mailbox, validator, options.Smtp.IsConfigured);
             if (errors.Count > 0)
             {
                 var message = string.Join(" | ", errors);
@@ -80,7 +80,7 @@ internal sealed partial class PollingWorker(
                 var result = await processor.ProcessAsync(mailbox, options, aiEnabled, stoppingToken).ConfigureAwait(false);
                 if (result.Fetched > 0)
                 {
-                    LogResult(logger, mailbox.Name, result.Fetched, result.Redirected, result.DryRun, result.Deferred, result.Errors);
+                    LogResult(logger, mailbox.Name, result.Fetched, result.Redirected, result.Simulated, result.DryRun, result.Deferred, result.Errors);
                 }
 
                 await store.RecordRunAsync(id, null, stoppingToken).ConfigureAwait(false);
@@ -93,8 +93,8 @@ internal sealed partial class PollingWorker(
         }
     }
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "{Mailbox}: {Fetched} Mails, {Redirected} umgeleitet, {DryRun} Testmodus, {Deferred} zurückgestellt, {Errors} Fehler")]
-    private static partial void LogResult(ILogger logger, string mailbox, int fetched, int redirected, int dryRun, int deferred, int errors);
+    [LoggerMessage(Level = LogLevel.Information, Message = "{Mailbox}: {Fetched} Mails, {Redirected} umgeleitet, {Simulated} simuliert, {DryRun} Testmodus, {Deferred} zurückgestellt, {Errors} Fehler")]
+    private static partial void LogResult(ILogger logger, string mailbox, int fetched, int redirected, int simulated, int dryRun, int deferred, int errors);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "{Mailbox}: Postfach konnte nicht verarbeitet werden")]
     private static partial void LogMailboxFailed(ILogger logger, Exception exception, string mailbox);

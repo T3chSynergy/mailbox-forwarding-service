@@ -35,7 +35,7 @@ public sealed class ConfigurationTests
         Assert.Equal(AnswerMatchKind.LetterRange, rule.Mappings[0].MatchKind);
         Assert.Equal(["sachbearbeiter-k@example.org"], rule.Mappings[1].Targets);
 
-        Assert.Empty(MailboxValidation.Validate(mailbox, new RuleValidator(options.AllowedTargetDomains)));
+        Assert.Empty(MailboxValidation.Validate(mailbox, new RuleValidator(options.AllowedTargetDomains), options.Smtp.IsConfigured));
     }
 
     [Fact]
@@ -45,10 +45,38 @@ public sealed class ConfigurationTests
         mailbox.CatchAllAddress = mailbox.Address;
         mailbox.Rules[0].Mappings[0].Targets[0] = "extern@other.example";
 
-        var errors = MailboxValidation.Validate(mailbox, new RuleValidator(["example.org"]));
+        var errors = MailboxValidation.Validate(mailbox, new RuleValidator(["example.org"]), smtpConfigured: true);
 
         Assert.Contains(errors, e => e.Contains("Auffangadresse", StringComparison.Ordinal));
         Assert.Contains(errors, e => e.StartsWith("Regel 'Buchstabe'", StringComparison.Ordinal) && e.Contains("other.example", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(false, false, false)]
+    [InlineData(true, false, true)]
+    [InlineData(false, true, true)]
+    public void Validation_WithoutSmtp_AllowsOnlyDryRunAndSimulation(bool dryRun, bool simulation, bool valid)
+    {
+        var mailbox = TestMails.Mailbox(dryRun, simulation);
+        var validator = new RuleValidator(["example.org"]);
+
+        var errors = MailboxValidation.Validate(mailbox, validator, smtpConfigured: false);
+
+        Assert.Equal(valid, errors.Count == 0);
+        if (!valid)
+        {
+            Assert.Equal(MailboxValidation.SmtpMissingMessage, Assert.Single(errors));
+        }
+
+        Assert.Empty(MailboxValidation.Validate(mailbox, validator, smtpConfigured: true));
+    }
+
+    [Fact]
+    public void Mode_DryRunWinsOverSimulation()
+    {
+        Assert.Equal(MailboxMode.DryRun, TestMails.Mailbox(dryRun: true, simulation: true).ToSourceMailbox().Mode);
+        Assert.Equal(MailboxMode.Simulation, TestMails.Mailbox(simulation: true).ToSourceMailbox().Mode);
+        Assert.Equal(MailboxMode.Live, TestMails.Mailbox().ToSourceMailbox().Mode);
     }
 
     [Fact]

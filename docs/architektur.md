@@ -175,7 +175,16 @@ gespeichert, nie im Repository):
 
 **Testmodus je Postfach:** Regeln werden ausgewertet und protokolliert, aber
 nichts umgeleitet oder gelöscht. So kann ein Bereich neue Regeln gefahrlos
-ausprobieren. Zusätzlich gibt es in der Oberfläche einen **Regeltest**: Text
+ausprobieren.
+
+**Simulation je Postfach:** Wie der Echtbetrieb, nur dass Schritt 5 und 6
+ersetzt werden: Statt per SMTP umzuleiten und zu löschen, verschiebt der Dienst
+die Mail per IMAP nach `Simulation/<Regel>/<Ziel>` im selben Postfach. Dafür
+ist kein SMTP-Server nötig; so lässt sich die Verarbeitung schon betreiben,
+bevor es den Exchange-Connector für den Versand gibt (siehe
+[betrieb.md](betrieb.md#betriebsarten-je-postfach)).
+
+Zusätzlich gibt es in der Oberfläche einen **Regeltest**: Text
 einer Beispielmail einfügen (oder `.eml` hochladen) und sehen, welche Regel
 greift und was die KI antwortet.
 

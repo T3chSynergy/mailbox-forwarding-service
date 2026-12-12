@@ -122,7 +122,7 @@ public sealed class ApplicationServiceTests : IDisposable
         Assert.Equal("Mail A", Assert.Single(log).Subject);
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => _mailboxes.GetMailboxAsync(reader, mailboxB, Ct));
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => _mailboxes.SaveRuleAsync(reader, mailboxA, LetterRule("X"), Ct));
-        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => _mailboxes.SetSwitchesAsync(reader, mailboxA, false, true, true, Ct));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => _mailboxes.SetSwitchesAsync(reader, mailboxA, MailboxMode.Simulation, true, true, Ct));
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => _admin.GetDepartmentsAsync(reader, Ct));
         Assert.Equal(deptB, (await _admin.GetMailboxesAsync(_adminAccess, Ct)).Single(m => m.Name == "B-Postfach").DepartmentId);
     }
@@ -179,6 +179,28 @@ public sealed class ApplicationServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Switches_ChangeMode_WithAudit_AndRefuseLiveWithoutSmtp()
+    {
+        var (deptA, _) = await SeedAsync();
+        var manager = new UserAccess("DOM\\regeln", false, new Dictionary<int, DepartmentRole> { [deptA] = DepartmentRole.RuleManager });
+        var id = await MailboxIdAsync("A-Postfach");
+
+        Assert.Null(await _mailboxes.SetSwitchesAsync(manager, id, MailboxMode.Simulation, true, true, Ct));
+        Assert.Equal(MailboxMode.Simulation, (await _mailboxes.GetOverviewAsync(manager, Ct)).Single().Mode);
+
+        Assert.Equal(MailboxValidation.SmtpMissingMessage, await _mailboxes.SetSwitchesAsync(manager, id, MailboxMode.Live, true, true, Ct));
+        Assert.Equal(MailboxMode.Simulation, (await _mailboxes.GetOverviewAsync(manager, Ct)).Single().Mode);
+
+        _options.Smtp.Host = "smtp.example.org";
+        Assert.Null(await _mailboxes.SetSwitchesAsync(manager, id, MailboxMode.Live, true, true, Ct));
+        Assert.Equal(MailboxMode.Live, (await _mailboxes.GetOverviewAsync(manager, Ct)).Single().Mode);
+
+        var audit = await _mailboxes.GetAuditAsync(manager, 10, Ct);
+        Assert.Contains(audit, e => e.Action.Contains("Betriebsart Simulation", StringComparison.Ordinal));
+        Assert.Contains(audit, e => e.Action.Contains("Betriebsart Umleiten", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task Admin_ValidatesMailboxes_AndKeepsPasswordUnlessChanged()
     {
         var (deptA, _) = await SeedAsync();
@@ -193,12 +215,31 @@ public sealed class ApplicationServiceTests : IDisposable
         Assert.True(model.HasPassword);
 
         var loaded = await _admin.GetMailboxAsync(_adminAccess, model.Id, Ct);
-        loaded.DryRun = false;
+        Assert.Equal(MailboxMode.DryRun, loaded.Mode);
+
+        // Ohne SMTP-Server lässt sich „Umleiten“ nicht speichern, Simulation schon.
+        loaded.Mode = MailboxMode.Live;
+        Assert.Equal(MailboxValidation.SmtpMissingMessage, Assert.Single(await _admin.SaveMailboxAsync(_adminAccess, loaded, Ct)));
+        loaded.Mode = MailboxMode.Simulation;
+        loaded.SimulationFolder = " Probelauf ";
+        Assert.Empty(await _admin.SaveMailboxAsync(_adminAccess, loaded, Ct));
+        await using (var check = _db.CreateDbContext())
+        {
+            var simulated = await check.Mailboxes.SingleAsync(m => m.Id == model.Id, Ct);
+            Assert.True(simulated.Simulation);
+            Assert.False(simulated.DryRun);
+            Assert.Equal("Probelauf", simulated.SimulationFolder);
+            Assert.Equal("Probelauf", MailboxStore.ToSettings(simulated).Imap.SimulationFolder);
+        }
+
+        _options.Smtp.Host = "smtp.example.org";
+        loaded.Mode = MailboxMode.Live;
         Assert.Empty(await _admin.SaveMailboxAsync(_adminAccess, loaded, Ct));
         await using var db = _db.CreateDbContext();
         var entity = await db.Mailboxes.SingleAsync(m => m.Id == model.Id, Ct);
         Assert.Equal("enc:pw1", entity.ImapPasswordProtected);
         Assert.False(entity.DryRun);
+        Assert.False(entity.Simulation);
 
         Assert.NotNull(await _admin.DeleteDepartmentAsync(_adminAccess, deptA, Ct));
         Assert.NotNull(await _admin.SaveDepartmentAsync(_adminAccess, 0, "B", Ct));

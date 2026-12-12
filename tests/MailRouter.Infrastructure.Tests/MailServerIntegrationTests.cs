@@ -2,6 +2,8 @@ using MailKit;
 using MailKit.Net.Imap;
 using MailKit.Net.Smtp;
 using MailKit.Security;
+using MailRouter.Core.Ai;
+using MailRouter.Core.Model;
 using MailRouter.Core.Routing;
 using MailRouter.Infrastructure.Configuration;
 using MailRouter.Infrastructure.Mail;
@@ -116,6 +118,111 @@ public sealed class MailServerIntegrationTests : IDisposable
         Assert.Equal(0, second.Fetched);
     }
 
+    [Fact]
+    public async Task Simulation_MovesIntoFoldersPerRule_AndSendsNothing()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var source = Address("simulation");
+        var target = Address("sim-sb-k");
+        var mailbox = TestMails.Mailbox(simulation: true);
+        mailbox.Address = source;
+        mailbox.CatchAllAddress = Address("sim-zentral");
+        mailbox.Rules[0].Mappings[0].Targets[0] = target;
+        mailbox.Imap = new ImapSettings { Host = _host, Port = ImapPort, Security = SecureSocketOptions.None, Username = source, Password = "egal" };
+
+        var matching = TestMails.Create($"sim1-{_run}@example.com");
+        var other = TestMails.Create($"sim2-{_run}@example.com", "Anfrage ohne Namen", "Anfrage");
+        foreach (var message in new[] { matching, other })
+        {
+            message.To.Clear();
+            message.To.Add(MailboxAddress.Parse(source));
+            await SendAsync(message, ct);
+        }
+
+        // Kein SMTP-Server eingestellt: Die Simulation darf ihn nicht brauchen.
+        var time = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        var processor = new MailboxProcessor(
+            new ImapMailSourceFactory(new PlainProtector()),
+            new SmtpRedirector(new SmtpSettings(), new PlainProtector(), time),
+            new RoutingEngine(new SubjectAi()),
+            _db,
+            time,
+            NullLogger<MailboxProcessor>.Instance);
+
+        await WaitForCountAsync(source, 2, ct);
+        var result = await processor.ProcessAsync(mailbox, new MailRouterOptions(), true, ct);
+
+        Assert.Equal(2, result.Fetched);
+        Assert.Equal(2, result.Simulated);
+        Assert.Equal(0, result.Errors);
+        Assert.Equal(0, await CountAsync(source, "INBOX", ct));
+
+        // Ordner je Regel und Ziel; das Trennzeichen des Servers wird im Namen ersetzt.
+        var folders = new Dictionary<string, string>();
+        await WithImapAsync(source, async client =>
+        {
+            var root = await client.GetFolder(client.PersonalNamespaces[0]).GetSubfolderAsync("Simulation", ct);
+            foreach (var rule in await root.GetSubfoldersAsync(false, ct))
+            {
+                foreach (var leaf in await rule.GetSubfoldersAsync(false, ct))
+                {
+                    await leaf.OpenAsync(FolderAccess.ReadOnly, ct);
+                    folders[$"{rule.Name}/{leaf.Name}"] = (await leaf.GetMessageAsync(0, ct)).MessageId ?? string.Empty;
+                    Assert.Equal(1, leaf.Count);
+                    await leaf.CloseAsync(false, ct);
+                }
+            }
+        }, ct);
+        var separator = await SeparatorAsync(source, ct);
+        Assert.Equal(2, folders.Count);
+        Assert.Equal(matching.MessageId, folders[$"Buchstabe/{SimulationFolders.Sanitize(target, separator)}"]);
+        Assert.Equal(other.MessageId, folders[$"Auffangregel/{SimulationFolders.Sanitize(mailbox.CatchAllAddress, separator)}"]);
+
+        // Beim Ziel ist nichts angekommen.
+        Assert.Equal(0, await CountAsync(target, "INBOX", ct));
+
+        using var db = _db.CreateDbContext();
+        Assert.Equal(
+            [RoutingStatus.Simulated, RoutingStatus.SimulatedCatchAll],
+            db.RoutingLog.Select(e => e.Status).AsEnumerable().Order().ToArray());
+
+        // Zweiter Durchlauf mit einer weiteren Mail: vorhandene Ordner werden wiederverwendet.
+        var third = TestMails.Create($"sim3-{_run}@example.com");
+        third.To.Clear();
+        third.To.Add(MailboxAddress.Parse(source));
+        await SendAsync(third, ct);
+        await WaitForCountAsync(source, 1, ct);
+        var second = await processor.ProcessAsync(mailbox, new MailRouterOptions(), true, ct);
+        Assert.Equal(1, second.Simulated);
+        Assert.Equal(2, await CountAsync(source, $"Simulation{separator}Buchstabe{separator}{SimulationFolders.Sanitize(target, separator)}", ct));
+    }
+
+    private async Task<char> SeparatorAsync(string user, CancellationToken ct)
+    {
+        var separator = '/';
+        await WithImapAsync(user, client =>
+        {
+            separator = client.Inbox.DirectorySeparator;
+            return Task.CompletedTask;
+        }, ct);
+        return separator;
+    }
+
+    private async Task WaitForCountAsync(string user, int expected, CancellationToken ct)
+    {
+        for (var i = 0; i < 50; i++)
+        {
+            if (await CountAsync(user, "INBOX", ct) == expected)
+            {
+                return;
+            }
+
+            await Task.Delay(100, ct);
+        }
+
+        throw new TimeoutException($"Erwartet {expected} Mails bei {user}.");
+    }
+
     private async Task SendAsync(MimeMessage message, CancellationToken ct)
     {
         using var client = new SmtpClient();
@@ -168,6 +275,13 @@ public sealed class MailServerIntegrationTests : IDisposable
         }
 
         throw new TimeoutException($"Keine Mail bei {user} angekommen.");
+    }
+
+    /// <summary>Antwortet „K“ für Anträge, sonst nichts Passendes.</summary>
+    private sealed class SubjectAi : IAiAnswerProvider
+    {
+        public Task<AiAnswer> AskAsync(IncomingMail mail, AiQuestion question, CancellationToken cancellationToken) =>
+            Task.FromResult(new AiAnswer(mail.Subject == "Antrag" ? "K" : "Z", 95));
     }
 
     private sealed class PlainProtector : ISecretProtector

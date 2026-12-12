@@ -17,10 +17,29 @@
 
     <section class="panel">
         <h2>Schalter</h2>
-        <label class="check">
-            <input type="checkbox" checked="@_dryRun" disabled="@(!_canManage)" @onchange="e => SetSwitchAsync(e, nameof(_dryRun))" />
-            Testmodus: Regeln werden geprüft und protokolliert, aber nichts wird umgeleitet oder gelöscht.
+        <label>
+            Betriebsart
+            <select @key="_modeVersion" value="@_mode" disabled="@(!_canManage)" @onchange="SetModeAsync">
+                <option value="@MailboxMode.DryRun">Testmodus</option>
+                <option value="@MailboxMode.Simulation">Simulation</option>
+                <option value="@MailboxMode.Live">Umleiten</option>
+            </select>
         </label>
+        <p class="hint">
+            @switch (_mode)
+            {
+                case MailboxMode.DryRun:
+                    <text>Regeln werden geprüft und protokolliert, aber nichts wird umgeleitet, verschoben oder gelöscht.</text>
+                    break;
+                case MailboxMode.Simulation:
+                    <text>Mails werden nicht versendet, sondern im Postfach in den Ordner „@_mailbox.SimulationFolder“ verschoben,
+                        darunter je Regel und Ziel ein Unterordner. Dafür ist kein SMTP-Server nötig.</text>
+                    break;
+                default:
+                    <text>Mails werden per SMTP an die Ziele umgeleitet, das Original wird gelöscht.</text>
+                    break;
+            }
+        </p>
         <label class="check">
             <input type="checkbox" checked="@_rulesEnabled" disabled="@(!_canManage)" @onchange="e => SetSwitchAsync(e, nameof(_rulesEnabled))" />
             Regelbasis aktiv. Aus = alle Mails gehen an die Auffangadresse.
@@ -118,7 +137,8 @@
     private MailboxEntity? _mailbox;
     private IReadOnlyList<RoutingRule> _rules = [];
     private bool _canManage;
-    private bool _dryRun;
+    private MailboxMode _mode;
+    private int _modeVersion;
     private bool _aiEnabled;
     private bool _rulesEnabled;
     private int? _confirmDelete;
@@ -133,7 +153,7 @@
             var access = await CurrentUser.GetAsync();
             (_mailbox, _rules) = await MailboxService.GetMailboxAsync(access, Id, CancellationToken.None);
             _canManage = access.CanManageRules(_mailbox.DepartmentId);
-            _dryRun = _mailbox.DryRun;
+            _mode = MailboxModes.From(_mailbox.DryRun, _mailbox.Simulation);
             _aiEnabled = _mailbox.AiEnabled;
             _rulesEnabled = _mailbox.RulesEnabled;
         }
@@ -149,12 +169,28 @@
         var value = e.Value is true;
         switch (which)
         {
-            case nameof(_dryRun): _dryRun = value; break;
             case nameof(_aiEnabled): _aiEnabled = value; break;
             default: _rulesEnabled = value; break;
         }
 
-        return RunAsync(async access => await MailboxService.SetSwitchesAsync(access, Id, _dryRun, _aiEnabled, _rulesEnabled, CancellationToken.None));
+        return SaveSwitchesAsync();
+    }
+
+    private Task SetModeAsync(ChangeEventArgs e)
+    {
+        _mode = Enum.Parse<MailboxMode>(e.Value?.ToString() ?? nameof(MailboxMode.DryRun));
+        return SaveSwitchesAsync();
+    }
+
+    private async Task SaveSwitchesAsync()
+    {
+        string? problem = null;
+        await RunAsync(async access =>
+            problem = await MailboxService.SetSwitchesAsync(access, Id, _mode, _aiEnabled, _rulesEnabled, CancellationToken.None));
+        _error ??= problem;
+
+        // Auswahlfeld neu aufbauen, damit es nach einer abgelehnten Änderung wieder den gespeicherten Wert zeigt.
+        _modeVersion++;
     }
 
     private Task SetEnabledAsync(int ruleId, bool enabled) =>

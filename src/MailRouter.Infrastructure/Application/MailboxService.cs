@@ -14,7 +14,7 @@ public sealed record MailboxOverview(
     int DepartmentId,
     string DepartmentName,
     bool Enabled,
-    bool DryRun,
+    MailboxMode Mode,
     bool AiEnabled,
     bool RulesEnabled,
     string CatchAllAddress,
@@ -58,7 +58,7 @@ public sealed class MailboxService(
 
         return [.. mailboxes.Select(m => new MailboxOverview(
             m.Id, m.Name, m.Address, m.DepartmentId, m.Department?.Name ?? string.Empty,
-            m.Enabled, m.DryRun, m.AiEnabled, m.RulesEnabled, m.CatchAllAddress, m.Rules.Count,
+            m.Enabled, MailboxModes.From(m.DryRun, m.Simulation), m.AiEnabled, m.RulesEnabled, m.CatchAllAddress, m.Rules.Count,
             m.LastRunUtc, m.LastRunError,
             counts.Where(c => c.Mailbox == m.Name).ToDictionary(c => c.Status, c => c.Count),
             access.CanManageRules(m.DepartmentId)))];
@@ -113,14 +113,21 @@ public sealed class MailboxService(
         return (mailbox, [.. mailbox.Rules.OrderBy(r => r.Order).Select(RuleSerializer.ToRule)]);
     }
 
-    public async Task SetSwitchesAsync(UserAccess access, int mailboxId, bool dryRun, bool aiEnabled, bool rulesEnabled, CancellationToken cancellationToken)
+    /// <returns>Fehlermeldung, wenn die Betriebsart nicht möglich ist; sonst <c>null</c>.</returns>
+    public async Task<string?> SetSwitchesAsync(UserAccess access, int mailboxId, MailboxMode mode, bool aiEnabled, bool rulesEnabled, CancellationToken cancellationToken)
     {
         await using var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
         var mailbox = await LoadForManageAsync(db, access, mailboxId, cancellationToken).ConfigureAwait(false);
         var changes = new List<string>();
-        if (mailbox.DryRun != dryRun)
+        var modeChanged = MailboxModes.From(mailbox.DryRun, mailbox.Simulation) != mode;
+        if (modeChanged)
         {
-            changes.Add($"Testmodus {(dryRun ? "an" : "aus")}");
+            if (mode == MailboxMode.Live && !options.CurrentValue.Smtp.IsConfigured)
+            {
+                return MailboxValidation.SmtpMissingMessage;
+            }
+
+            changes.Add($"Betriebsart {ModeName(mode)}");
         }
 
         if (mailbox.AiEnabled != aiEnabled)
@@ -135,15 +142,28 @@ public sealed class MailboxService(
 
         if (changes.Count == 0)
         {
-            return;
+            return null;
         }
 
-        mailbox.DryRun = dryRun;
+        if (modeChanged)
+        {
+            mailbox.DryRun = mode == MailboxMode.DryRun;
+            mailbox.Simulation = mode == MailboxMode.Simulation;
+        }
+
         mailbox.AiEnabled = aiEnabled;
         mailbox.RulesEnabled = rulesEnabled;
         Audit(db, access, mailbox.DepartmentId, $"Postfach '{mailbox.Name}': {string.Join(", ", changes)}.");
         await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        return null;
     }
+
+    public static string ModeName(MailboxMode mode) => mode switch
+    {
+        MailboxMode.DryRun => "Testmodus",
+        MailboxMode.Simulation => "Simulation",
+        _ => "Umleiten",
+    };
 
     /// <summary>Prüft und speichert eine Regel (neu, wenn <see cref="RoutingRule.Id"/> 0 ist).</summary>
     /// <returns>Fehlermeldungen; leer, wenn gespeichert wurde.</returns>

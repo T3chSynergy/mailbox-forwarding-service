@@ -6,7 +6,8 @@ Funktionspostfächer oder Personen weiterleitet. Über eine Weboberfläche verwa
 die Bereiche die Regeln für ihre Postfächer selbst und sehen, wie jede Mail
 geroutet wurde.
 
-> **Status:** Bereit für einen Pilot im Testmodus. Der Windows-Dienst holt ab,
+> **Status:** Bereit für einen Pilot im Testmodus oder in der Simulation
+> (ohne Exchange-Connector, Mails landen in Ordnern je Regel). Der Windows-Dienst holt ab,
 > wertet Regeln (mit KI) aus, leitet um, löscht das Original und schreibt das
 > Routing-Protokoll. In der Weboberfläche (Windows-Anmeldung) pflegen die
 > Bereiche ihre Regeln, testen sie und sehen das Protokoll; die Administration

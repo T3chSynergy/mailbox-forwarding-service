@@ -46,6 +46,7 @@ else
                         <td>
                             @if (!m.Enabled) { <span class="badge bad">Abholung aus</span> }
                             @if (m.DryRun) { <span class="badge info">Testmodus</span> }
+                            else if (m.Simulation) { <span class="badge info">Simulation</span> }
                             @if (m.LastRunError is not null) { <span class="badge bad" title="@m.LastRunError">Fehler</span> }
                         </td>
                     </tr>

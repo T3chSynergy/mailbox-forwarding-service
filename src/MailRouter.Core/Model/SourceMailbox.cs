@@ -22,6 +22,15 @@ public sealed class SourceMailbox
     public bool DryRun { get; set; }
 
     /// <summary>
+    /// Simulation: Mails werden nicht umgeleitet, sondern im Postfach in einen Ordner je Regel und Ziel verschoben.
+    /// Braucht keinen SMTP-Server. Ist zugleich <see cref="DryRun"/> gesetzt, gilt der Testmodus.
+    /// </summary>
+    public bool Simulation { get; set; }
+
+    /// <summary>Betriebsart, die sich aus <see cref="DryRun"/> und <see cref="Simulation"/> ergibt.</summary>
+    public MailboxMode Mode => MailboxModes.From(DryRun, Simulation);
+
+    /// <summary>
     /// Regelbasis aktiv. Ist sie deaktiviert, gehen alle Mails direkt an die Auffangregel (auch ohne KI).
     /// </summary>
     public bool RulesEnabled { get; set; } = true;

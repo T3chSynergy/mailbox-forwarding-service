@@ -32,6 +32,7 @@ public sealed class MailboxStore(IDbContextFactory<MailRouterDbContext> dbFactor
             DepartmentId = entity.DepartmentId,
             Enabled = entity.Enabled,
             DryRun = entity.DryRun,
+            Simulation = entity.Simulation,
             AiEnabled = entity.AiEnabled,
             RulesEnabled = entity.RulesEnabled,
             CatchAllAddress = entity.CatchAllAddress,
@@ -45,6 +46,7 @@ public sealed class MailboxStore(IDbContextFactory<MailRouterDbContext> dbFactor
                 Folder = entity.ImapFolder,
                 DeleteMode = entity.DeleteMode,
                 DeletedItemsFolder = entity.DeletedItemsFolder,
+                SimulationFolder = entity.SimulationFolder,
             },
         };
         settings.Rules.AddRange(entity.Rules.Select(RuleSerializer.ToRule).OrderBy(r => r.Order));
@@ -120,6 +122,7 @@ public sealed class MailboxStore(IDbContextFactory<MailRouterDbContext> dbFactor
                 DepartmentId = department.Id,
                 Enabled = settings.Enabled,
                 DryRun = settings.DryRun,
+                Simulation = settings.Simulation,
                 AiEnabled = settings.AiEnabled,
                 RulesEnabled = settings.RulesEnabled,
                 CatchAllAddress = settings.CatchAllAddress,
@@ -131,6 +134,7 @@ public sealed class MailboxStore(IDbContextFactory<MailRouterDbContext> dbFactor
                 ImapFolder = settings.Imap.Folder,
                 DeleteMode = settings.Imap.DeleteMode,
                 DeletedItemsFolder = settings.Imap.DeletedItemsFolder,
+                SimulationFolder = settings.Imap.SimulationFolder,
             };
             var order = 0;
             foreach (var rule in settings.Rules.OrderBy(r => r.Order))

@@ -54,6 +54,9 @@ public sealed class MailboxEntity
 
     public bool DryRun { get; set; } = true;
 
+    /// <summary>Simulation: in Ordner je Regel verschieben statt umleiten. Der Testmodus hat Vorrang.</summary>
+    public bool Simulation { get; set; }
+
     public bool AiEnabled { get; set; } = true;
 
     public bool RulesEnabled { get; set; } = true;
@@ -76,6 +79,8 @@ public sealed class MailboxEntity
     public DeleteMode DeleteMode { get; set; } = DeleteMode.MoveToDeletedItems;
 
     public string DeletedItemsFolder { get; set; } = "Deleted Items";
+
+    public string SimulationFolder { get; set; } = "Simulation";
 
     /// <summary>Zeitpunkt des letzten Durchlaufs (UTC).</summary>
     public DateTime? LastRunUtc { get; set; }

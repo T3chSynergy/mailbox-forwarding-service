@@ -187,6 +187,14 @@ namespace MailRouter.Infrastructure.Persistence.Migrations
                     b.Property<bool>("RulesEnabled")
                         .HasColumnType("INTEGER");
 
+                    b.Property<bool>("Simulation")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("SimulationFolder")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("TEXT");
+
                     b.HasKey("Id");
 
                     b.HasIndex("DepartmentId");

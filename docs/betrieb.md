@@ -201,7 +201,7 @@ nur lesen. Der Datenordner selbst steht in der Kommandozeile des Dienstes
 | `MaxAttempts` | Fehlversuche beim Umleiten, danach bleibt die Mail liegen (Standard 5) |
 | `LogRetentionDays` | Aufbewahrung des Routing-Protokolls (Standard 7 Tage) |
 | `AllowedTargetDomains` | Domains, an die umgeleitet werden darf |
-| `Smtp` | Exchange-Empfangsconnector für das Umleiten |
+| `Smtp` | Exchange-Empfangsconnector für das Umleiten. `Smtp:Host` leer = noch kein Connector; dann arbeiten nur Testmodus und Simulation |
 | `Ai.Enabled` | Globaler KI-Schalter |
 | `Ai.Endpoint`, `Ai.Model` | Open WebUI: `https://<server>/api/chat/completions` und Modell-ID |
 | `Mailboxes[]` | Nur für die **einmalige Übernahme** beim ersten Start (solange die Datenbank keine Postfächer hat). Danach werden Postfächer und Regeln in der Weboberfläche gepflegt. |
@@ -217,18 +217,68 @@ Je Postfach (in der Oberfläche unter Administration bzw. Regeln, bei der
 | Einstellung | Bedeutung |
 | --- | --- |
 | `Enabled` | Postfach wird abgefragt |
-| `DryRun` | Testmodus: nur auswerten und protokollieren, nichts umleiten oder löschen |
+| `DryRun` | Testmodus: nur auswerten und protokollieren, nichts umleiten, verschieben oder löschen |
+| `Simulation` | Simulation: nicht versenden, sondern im Postfach in Ordner je Regel verschieben (siehe unten). Ist zugleich `DryRun` gesetzt, gilt der Testmodus |
 | `AiEnabled` | KI-Regeln aktiv (aus = nur normale Regeln) |
 | `RulesEnabled` | Regelbasis aktiv (aus = alles an die Auffangadresse) |
 | `CatchAllAddress` | Ziel der Auffangregel |
 | `Imap.DeleteMode` | `MoveToDeletedItems` (Standard) oder `Permanent` |
 | `Imap.DeletedItemsFolder` | Ordnername, falls der Server keinen Papierkorb meldet; deutsches Exchange: „Gelöschte Elemente“ |
+| `Imap.SimulationFolder` | Ordner der Simulation auf oberster Ebene des Postfachs (Standard „Simulation“) |
 | `Rules[]` | Regelbasis, siehe [architektur.md](architektur.md#regeln) |
 
 Änderungen an Postfächern und Regeln in der Oberfläche werden ab dem nächsten
 Durchlauf ohne Neustart übernommen. Änderungen an `Smtp` und `Ai` brauchen einen Neustart des
 Dienstes. Ungültige Postfächer bzw. Regeln werden übersprungen und im
 Ereignisprotokoll gemeldet.
+
+## Betriebsarten je Postfach
+
+Jedes Postfach hat eine Betriebsart. Sie wird in der Administration am
+Postfach oder auf der Regelseite umgestellt und gilt ab dem nächsten Durchlauf.
+
+| Betriebsart | Was geschieht mit einer Mail | Braucht SMTP |
+| --- | --- | --- |
+| Testmodus | Regeln prüfen und protokollieren; die Mail bleibt unverändert im Posteingang | nein |
+| Simulation | Regeln prüfen, protokollieren und die Mail im Postfach in einen Ordner je Regel und Ziel verschieben; nichts wird versendet | nein |
+| Umleiten | Per SMTP an die Ziele umleiten, Original löschen | ja |
+
+### Simulation ohne Exchange-Connector
+
+Solange es den Empfangsconnector für den Versand noch nicht gibt, bleibt
+`Smtp:Host` leer. Der Dienst startet trotzdem und verarbeitet Postfächer im
+Testmodus und in der Simulation. „Umleiten“ lässt sich in der Oberfläche dann
+nicht einstellen; ein Postfach, das schon auf „Umleiten“ steht, wird
+übersprungen und meldet „Umleiten braucht einen SMTP-Server“, statt Mails nach
+mehreren Fehlversuchen aufzugeben.
+
+In der Simulation legt der Dienst die Ordner selbst an:
+
+```text
+Simulation
+├── <Name der Regel>
+│   └── <Zieladresse>            (bei mehreren Zielen mit Komma getrennt)
+└── Auffangregel
+    └── <Auffangadresse>
+```
+
+- Der Ordner „Simulation“ liegt auf oberster Ebene des Postfachs, neben dem
+  Posteingang. Der Name ist je Postfach einstellbar.
+- Zeichen, die in Ordnernamen nicht gehen (vor allem das Trennzeichen des
+  Servers, bei Exchange `/`), werden durch `_` ersetzt.
+- Das Dienstkonto braucht dafür nur die Rechte, die es für die Abholung ohnehin
+  hat (Vollzugriff auf das Postfach).
+- Im Routing-Protokoll stehen diese Mails mit Status „Simuliert“ bzw.
+  „Simuliert (Auffangregel)“, mit Regel, Zielen und KI-Antwort wie im
+  Echtbetrieb.
+- Klappt das Verschieben nicht, wird es wie eine Umleitung wiederholt und nach
+  `MaxAttempts` Fehlversuchen aufgegeben.
+
+**Umstieg auf Umleiten:** `Smtp` eintragen, Dienst neu starten, Betriebsart
+umstellen. Mails in den Simulationsordnern bleiben dort liegen und werden
+nicht nachträglich versendet. Sollen einzelne doch zugestellt werden, in Outlook
+zurück in den Posteingang ziehen; der Dienst verarbeitet sie dann beim nächsten
+Durchlauf nach den aktuellen Regeln.
 
 ## Zugangsdaten
 
@@ -267,8 +317,12 @@ in der Oberfläche neu eingeben, `ApiKeyProtected` und `PasswordProtected` mit
 2. Regeln anlegen und mit dem Regeltest an Beispieltexten prüfen.
 3. Einige Tage laufen lassen und im Routing-Protokoll prüfen, ob die Regeln
    richtig greifen und die Konfidenzwerte passen.
-4. Auf der Regelseite den Testmodus ausschalten. Mails, die im Testmodus ausgewertet wurden und
-   noch im Postfach liegen, werden dann normal umgeleitet.
+4. Optional auf „Simulation“ stellen: Die Mails werden dann in Ordner je Regel
+   und Ziel verschoben, sodass der Bereich die Verteilung in Outlook ansehen
+   kann. Das geht auch ohne Exchange-Connector.
+5. Auf der Regelseite die Betriebsart auf „Umleiten“ stellen. Mails, die im
+   Testmodus ausgewertet wurden und noch im Posteingang liegen, werden dann
+   normal umgeleitet.
 
 ## Überwachung
 
@@ -276,7 +330,7 @@ in der Oberfläche neu eingeben, `ApiKeyProtected` und `PasswordProtected` mit
   Durchlauf, Verbindungsfehler, ungültige Konfiguration.
 - **Weboberfläche:** Übersicht je Postfach (letzter Durchlauf, Fehler, Anteil
   Auffangregel) und Routing-Protokoll mit den geprüften Regeln je Mail. Status:
-  Umgeleitet, Auffangregel, Testmodus, Zurückgestellt (KI nicht erreichbar),
+  Umgeleitet, Auffangregel, Testmodus, Simuliert, Zurückgestellt (KI nicht erreichbar),
   Fehler (wird erneut versucht), Fehlgeschlagen, Schleife.
 
 ## Fehlersuche
