@@ -35,7 +35,18 @@ else if (_model is not null)
             </label>
             <label>Auffangadresse <input @bind="_model.CatchAllAddress" placeholder="posteingang@example.org" /></label>
             <label class="check"><input type="checkbox" @bind="_model.Enabled" /> Abholung aktiv</label>
-            <label class="check"><input type="checkbox" @bind="_model.DryRun" /> Testmodus (nichts umleiten, nichts löschen)</label>
+            <label>
+                Betriebsart
+                <select @bind="_model.Mode">
+                    <option value="@MailboxMode.DryRun">Testmodus: nur protokollieren, Mails bleiben liegen</option>
+                    <option value="@MailboxMode.Simulation">Simulation: in Ordner je Regel verschieben, nichts versenden</option>
+                    <option value="@MailboxMode.Live">Umleiten: per SMTP weiterleiten und Original löschen</option>
+                </select>
+            </label>
+            @if (_model.Mode == MailboxMode.Simulation)
+            {
+                <label>Simulationsordner (oberste Ebene des Postfachs) <input @bind="_model.SimulationFolder" /></label>
+            }
             <label class="check"><input type="checkbox" @bind="_model.RulesEnabled" /> Regelbasis aktiv</label>
             <label class="check"><input type="checkbox" @bind="_model.AiEnabled" /> KI-Regeln aktiv</label>
         </div>

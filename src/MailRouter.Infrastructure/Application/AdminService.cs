@@ -1,4 +1,5 @@
 using System.Net.Mail;
+using MailRouter.Core.Model;
 using MailRouter.Infrastructure.Configuration;
 using MailRouter.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -19,7 +20,8 @@ public sealed class MailboxEditModel
 
     public bool Enabled { get; set; } = true;
 
-    public bool DryRun { get; set; } = true;
+    /// <summary>Neue Postfächer starten im Testmodus.</summary>
+    public MailboxMode Mode { get; set; } = MailboxMode.DryRun;
 
     public bool AiEnabled { get; set; } = true;
 
@@ -45,6 +47,8 @@ public sealed class MailboxEditModel
     public DeleteMode DeleteMode { get; set; } = DeleteMode.MoveToDeletedItems;
 
     public string DeletedItemsFolder { get; set; } = "Gelöschte Elemente";
+
+    public string SimulationFolder { get; set; } = "Simulation";
 }
 
 /// <summary>Anwendungsfälle der Administration: Bereiche, AD-Gruppen, Postfächer, globaler KI-Schalter.</summary>
@@ -165,7 +169,7 @@ public sealed class AdminService(
             Address = m.Address,
             DepartmentId = m.DepartmentId,
             Enabled = m.Enabled,
-            DryRun = m.DryRun,
+            Mode = MailboxModes.From(m.DryRun, m.Simulation),
             AiEnabled = m.AiEnabled,
             RulesEnabled = m.RulesEnabled,
             CatchAllAddress = m.CatchAllAddress,
@@ -177,6 +181,7 @@ public sealed class AdminService(
             ImapFolder = m.ImapFolder,
             DeleteMode = m.DeleteMode,
             DeletedItemsFolder = m.DeletedItemsFolder,
+            SimulationFolder = m.SimulationFolder,
         };
     }
 
@@ -216,6 +221,11 @@ public sealed class AdminService(
             errors.Add("Der IMAP-Port ist ungültig.");
         }
 
+        if (model.Mode == MailboxMode.Live && !options.CurrentValue.Smtp.IsConfigured)
+        {
+            errors.Add(MailboxValidation.SmtpMissingMessage);
+        }
+
         await using var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
         if (!await db.Departments.AnyAsync(d => d.Id == model.DepartmentId, cancellationToken).ConfigureAwait(false))
         {
@@ -248,7 +258,8 @@ public sealed class AdminService(
         entity.Address = model.Address.Trim();
         entity.DepartmentId = model.DepartmentId;
         entity.Enabled = model.Enabled;
-        entity.DryRun = model.DryRun;
+        entity.DryRun = model.Mode == MailboxMode.DryRun;
+        entity.Simulation = model.Mode == MailboxMode.Simulation;
         entity.AiEnabled = model.AiEnabled;
         entity.RulesEnabled = model.RulesEnabled;
         entity.CatchAllAddress = model.CatchAllAddress.Trim();
@@ -259,6 +270,7 @@ public sealed class AdminService(
         entity.ImapFolder = string.IsNullOrWhiteSpace(model.ImapFolder) ? "INBOX" : model.ImapFolder.Trim();
         entity.DeleteMode = model.DeleteMode;
         entity.DeletedItemsFolder = model.DeletedItemsFolder.Trim();
+        entity.SimulationFolder = string.IsNullOrWhiteSpace(model.SimulationFolder) ? "Simulation" : model.SimulationFolder.Trim();
         if (!string.IsNullOrEmpty(model.NewPassword))
         {
             entity.ImapPasswordProtected = secretProtector.Protect(model.NewPassword);

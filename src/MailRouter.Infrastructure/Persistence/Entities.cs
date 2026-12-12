@@ -61,6 +61,12 @@ public enum RoutingStatus
 
     /// <summary>Weiterleitungsschleife erkannt, Mail bleibt im Postfach.</summary>
     LoopDetected,
+
+    /// <summary>Simulation: durch eine Regel zugeordnet und in den Simulationsordner verschoben.</summary>
+    Simulated,
+
+    /// <summary>Simulation: über die Auffangregel zugeordnet und in den Simulationsordner verschoben.</summary>
+    SimulatedCatchAll,
 }
 
 /// <summary>
@@ -95,4 +101,9 @@ public enum ProcessingState
 
     /// <summary>Endgültig fehlgeschlagen oder Schleife; Mail wird nicht mehr angefasst.</summary>
     Failed,
+
+    /// <summary>
+    /// In den Simulationsordner verschoben. Liegt die Mail später wieder im Eingangsordner, wird sie neu verarbeitet.
+    /// </summary>
+    Simulated,
 }

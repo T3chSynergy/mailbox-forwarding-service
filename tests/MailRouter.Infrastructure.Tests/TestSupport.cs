@@ -62,7 +62,12 @@ internal sealed class FakeMailSource : IMailSourceFactory, IMailSourceSession
 
     public List<uint> Deleted { get; } = [];
 
+    /// <summary>Simulationsordner (Unterordner mit „/“ verbunden) und die dorthin verschobenen Mails.</summary>
+    public Dictionary<string, List<FetchedMessage>> Simulation { get; } = [];
+
     public bool FailDelete { get; set; }
+
+    public bool FailMove { get; set; }
 
     public FetchedMessage Add(MimeMessage message)
     {
@@ -86,6 +91,24 @@ internal sealed class FakeMailSource : IMailSourceFactory, IMailSourceSession
 
         Inbox.Remove(message);
         Deleted.Add(message.Uid);
+        return Task.CompletedTask;
+    }
+
+    public Task MoveToSimulationAsync(FetchedMessage message, IReadOnlyList<string> subfolders, CancellationToken cancellationToken)
+    {
+        if (FailMove)
+        {
+            throw new IOException("Ordner nicht erreichbar");
+        }
+
+        Inbox.Remove(message);
+        var path = string.Join("/", subfolders);
+        if (!Simulation.TryGetValue(path, out var list))
+        {
+            Simulation[path] = list = [];
+        }
+
+        list.Add(message);
         return Task.CompletedTask;
     }
 
@@ -121,7 +144,7 @@ internal static class TestMails
         return message;
     }
 
-    public static MailboxSettings Mailbox(bool dryRun = false)
+    public static MailboxSettings Mailbox(bool dryRun = false, bool simulation = false)
     {
         var settings = new MailboxSettings
         {
@@ -129,6 +152,7 @@ internal static class TestMails
             Address = "antraege@example.org",
             CatchAllAddress = "zentral@example.org",
             DryRun = dryRun,
+            Simulation = simulation,
             Imap = new ImapSettings { Host = "imap.example.org", Username = "svc" },
         };
         var rule = new RoutingRule

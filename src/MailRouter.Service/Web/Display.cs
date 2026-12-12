@@ -1,5 +1,6 @@
 using System.Globalization;
 using MailRouter.Core.Model;
+using MailRouter.Infrastructure.Application;
 using MailRouter.Infrastructure.Persistence;
 
 namespace MailRouter.Service.Web;
@@ -21,16 +22,20 @@ internal static class Display
         RoutingStatus.Error => "Fehler (Wiederholung)",
         RoutingStatus.Failed => "Fehlgeschlagen",
         RoutingStatus.LoopDetected => "Schleife",
+        RoutingStatus.Simulated => "Simuliert",
+        RoutingStatus.SimulatedCatchAll => "Simuliert (Auffangregel)",
         _ => status.ToString(),
     };
 
     public static string StatusClass(RoutingStatus status) => status switch
     {
-        RoutingStatus.Redirected => "ok",
-        RoutingStatus.RedirectedCatchAll or RoutingStatus.DryRun => "info",
+        RoutingStatus.Redirected or RoutingStatus.Simulated => "ok",
+        RoutingStatus.RedirectedCatchAll or RoutingStatus.SimulatedCatchAll or RoutingStatus.DryRun => "info",
         RoutingStatus.Deferred or RoutingStatus.Error => "warn",
         _ => "bad",
     };
+
+    public static string Mode(MailboxMode mode) => MailboxService.ModeName(mode);
 
     public static string Role(DepartmentRole role) => role == DepartmentRole.RuleManager ? "Regelverwaltung" : "Lesen";
 

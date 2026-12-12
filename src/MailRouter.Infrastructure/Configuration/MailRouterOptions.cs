@@ -98,6 +98,9 @@ public sealed class SmtpSettings
     public string? Password { get; set; }
 
     public string? PasswordProtected { get; set; }
+
+    /// <summary>Ohne SMTP-Server kann nicht umgeleitet werden; Testmodus und Simulation arbeiten trotzdem.</summary>
+    public bool IsConfigured => !string.IsNullOrWhiteSpace(Host);
 }
 
 /// <summary>IMAP-Zugang zu einem Quellpostfach.</summary>
@@ -128,6 +131,12 @@ public sealed class ImapSettings
     /// meldet. Bei deutschem Exchange meist „Gelöschte Elemente“.
     /// </summary>
     public string DeletedItemsFolder { get; set; } = "Deleted Items";
+
+    /// <summary>
+    /// Ordner auf oberster Ebene des Postfachs, in den die Simulation verschiebt (Unterordner je Regel und Ziel
+    /// werden bei Bedarf angelegt).
+    /// </summary>
+    public string SimulationFolder { get; set; } = "Simulation";
 }
 
 public enum DeleteMode
@@ -152,6 +161,9 @@ public sealed class MailboxSettings
 
     public bool DryRun { get; set; }
 
+    /// <summary>Simulation: statt umzuleiten im Postfach in Ordner je Regel verschieben (kein SMTP nötig).</summary>
+    public bool Simulation { get; set; }
+
     public bool AiEnabled { get; set; } = true;
 
     public bool RulesEnabled { get; set; } = true;
@@ -171,6 +183,7 @@ public sealed class MailboxSettings
             DepartmentId = DepartmentId,
             Enabled = Enabled,
             DryRun = DryRun,
+            Simulation = Simulation,
             AiEnabled = AiEnabled,
             RulesEnabled = RulesEnabled,
             CatchAllAddress = CatchAllAddress,

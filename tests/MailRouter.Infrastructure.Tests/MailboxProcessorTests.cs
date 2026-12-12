@@ -1,5 +1,6 @@
 using MailRouter.Core.Routing;
 using MailRouter.Infrastructure.Configuration;
+using MailRouter.Infrastructure.Mail;
 using MailRouter.Infrastructure.Persistence;
 using MailRouter.Infrastructure.Processing;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -85,6 +86,106 @@ public sealed class MailboxProcessorTests : IDisposable
         Assert.Single(_redirector.Sent);
         Assert.Empty(_source.Inbox);
     }
+
+    [Fact]
+    public async Task Simulation_MovesToFolderPerRuleAndTarget_WithoutSending()
+    {
+        _source.Add(TestMails.Create("1@example.com"));
+
+        var result = await RunAsync(TestMails.Mailbox(simulation: true));
+
+        Assert.Equal(1, result.Simulated);
+        Assert.Equal(0, result.Redirected);
+        Assert.Empty(_redirector.Sent);
+        Assert.Empty(_source.Inbox);
+        Assert.Empty(_source.Deleted);
+        Assert.Single(_source.Simulation["Buchstabe/sb-k@example.org"]);
+
+        using var db = _db.CreateDbContext();
+        var entry = Assert.Single(db.RoutingLog);
+        Assert.Equal(RoutingStatus.Simulated, entry.Status);
+        Assert.Equal("Buchstabe", entry.RuleName);
+        Assert.Equal("sb-k@example.org", entry.Targets);
+        Assert.Equal(ProcessingState.Simulated, Assert.Single(db.ProcessedMessages).Status);
+    }
+
+    [Fact]
+    public async Task Simulation_CatchAllGoesToItsOwnFolder()
+    {
+        _source.Add(TestMails.Create("1@example.com"));
+        var processor = new MailboxProcessor(_source, _redirector, new RoutingEngine(new FakeAi("Z")), _db, _time, NullLogger<MailboxProcessor>.Instance);
+
+        var result = await processor.ProcessAsync(TestMails.Mailbox(simulation: true), _options, true, TestContext.Current.CancellationToken);
+
+        Assert.Equal(1, result.Simulated);
+        Assert.Empty(_redirector.Sent);
+        Assert.Single(_source.Simulation["Auffangregel/zentral@example.org"]);
+        using var db = _db.CreateDbContext();
+        Assert.Equal(RoutingStatus.SimulatedCatchAll, Assert.Single(db.RoutingLog).Status);
+    }
+
+    [Fact]
+    public async Task Simulation_MoveFails_RetriesAndGivesUpLikeRedirect()
+    {
+        _source.Add(TestMails.Create("1@example.com"));
+        _source.FailMove = true;
+
+        var first = await RunAsync(TestMails.Mailbox(simulation: true));
+        await RunAsync(TestMails.Mailbox(simulation: true));
+        await RunAsync(TestMails.Mailbox(simulation: true));
+        _source.FailMove = false;
+        var afterGivingUp = await RunAsync(TestMails.Mailbox(simulation: true));
+
+        Assert.Equal(1, first.Errors);
+        Assert.Equal(1, afterGivingUp.Skipped);
+        Assert.Single(_source.Inbox);
+        Assert.Empty(_source.Simulation);
+        using var db = _db.CreateDbContext();
+        Assert.Equal(
+            [RoutingStatus.Error, RoutingStatus.Error, RoutingStatus.Failed],
+            db.RoutingLog.OrderBy(e => e.Id).Select(e => e.Status).ToArray());
+        Assert.Contains("Simulationsordner", db.RoutingLog.First().Detail, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Simulation_MailMovedBackIsRedirectedOnceLive()
+    {
+        var mail = _source.Add(TestMails.Create("1@example.com"));
+        await RunAsync(TestMails.Mailbox(simulation: true));
+
+        // Jemand legt die Mail zurück in den Posteingang und schaltet auf Umleiten.
+        _source.Inbox.Add(mail);
+        var live = await RunAsync(TestMails.Mailbox());
+
+        Assert.Equal(1, live.Redirected);
+        Assert.Single(_redirector.Sent);
+        Assert.Empty(_source.Inbox);
+    }
+
+    [Fact]
+    public async Task DryRunWinsOverSimulation_NothingIsMoved()
+    {
+        _source.Add(TestMails.Create("1@example.com"));
+
+        var result = await RunAsync(TestMails.Mailbox(dryRun: true, simulation: true));
+
+        Assert.Equal(1, result.DryRun);
+        Assert.Single(_source.Inbox);
+        Assert.Empty(_source.Simulation);
+    }
+
+    [Theory]
+    [InlineData("Anträge A–C", '/', "Anträge A–C")]
+    [InlineData("Ein/Ausgang", '/', "Ein_Ausgang")]
+    [InlineData("sb-k@example.org", '.', "sb-k@example_org")]
+    [InlineData("  %*\"  ", '/', "___")]
+    [InlineData("   ", '/', "Ohne Namen")]
+    public void SimulationFolderNames_AreSafe(string name, char separator, string expected) =>
+        Assert.Equal(expected, SimulationFolders.Sanitize(name, separator));
+
+    [Fact]
+    public void SimulationFolderNames_AreLimitedInLength() =>
+        Assert.Equal(SimulationFolders.MaxNameLength, SimulationFolders.Sanitize(new string('x', 500), '/').Length);
 
     [Fact]
     public async Task AiUnavailable_LeavesMailAndLogsOnce_ThenRedirectsWhenBack()

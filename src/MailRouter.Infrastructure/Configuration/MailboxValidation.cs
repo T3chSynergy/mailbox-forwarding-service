@@ -1,4 +1,5 @@
 using System.Net.Mail;
+using MailRouter.Core.Model;
 using MailRouter.Core.Routing;
 
 namespace MailRouter.Infrastructure.Configuration;
@@ -6,7 +7,11 @@ namespace MailRouter.Infrastructure.Configuration;
 /// <summary>Prüft ein konfiguriertes Quellpostfach samt Regelbasis, bevor es verarbeitet wird.</summary>
 public static class MailboxValidation
 {
-    public static IReadOnlyList<string> Validate(MailboxSettings settings, RuleValidator ruleValidator)
+    public const string SmtpMissingMessage =
+        "Umleiten braucht einen SMTP-Server (MailRouter:Smtp:Host). Solange es keinen gibt, Simulation oder Testmodus wählen.";
+
+    /// <param name="smtpConfigured">Ob ein SMTP-Server eingestellt ist; ohne ihn sind nur Testmodus und Simulation möglich.</param>
+    public static IReadOnlyList<string> Validate(MailboxSettings settings, RuleValidator ruleValidator, bool smtpConfigured)
     {
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentNullException.ThrowIfNull(ruleValidator);
@@ -37,6 +42,11 @@ public static class MailboxValidation
         }
 
         var mailbox = settings.ToSourceMailbox();
+        if (mailbox.Mode == MailboxMode.Live && !smtpConfigured)
+        {
+            errors.Add(SmtpMissingMessage);
+        }
+
         foreach (var rule in settings.Rules)
         {
             errors.AddRange(ruleValidator.Validate(rule, mailbox).Select(e => $"Regel '{rule.Name}': {e}"));

@@ -34,6 +34,7 @@ public sealed class ImapMailSourceFactory(ISecretProtector secretProtector) : IM
 
 internal sealed class ImapMailSourceSession(ImapClient client, IMailFolder folder, ImapSettings settings) : IMailSourceSession
 {
+    private readonly Dictionary<string, IMailFolder> _simulationFolders = new(StringComparer.Ordinal);
     private IMailFolder? _deletedItems;
 
     public async Task<IReadOnlyList<FetchedMessage>> FetchAsync(int maxMessages, CancellationToken cancellationToken)
@@ -70,6 +71,45 @@ internal sealed class ImapMailSourceSession(ImapClient client, IMailFolder folde
         {
             await folder.ExpungeAsync(cancellationToken).ConfigureAwait(false);
         }
+    }
+
+    public async Task MoveToSimulationAsync(FetchedMessage message, IReadOnlyList<string> subfolders, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(message);
+        ArgumentNullException.ThrowIfNull(subfolders);
+        var uid = new UniqueId(folder.UidValidity, message.Uid);
+        var target = await GetSimulationFolderAsync(subfolders, cancellationToken).ConfigureAwait(false);
+        await folder.MoveToAsync(uid, target, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Sucht den Ordner unterhalb des Simulationsordners und legt fehlende Ebenen an.</summary>
+    private async Task<IMailFolder> GetSimulationFolderAsync(IReadOnlyList<string> subfolders, CancellationToken cancellationToken)
+    {
+        var current = client.GetFolder(client.PersonalNamespaces[0]);
+        var key = string.Empty;
+        foreach (var segment in subfolders.Prepend(settings.SimulationFolder))
+        {
+            var name = SimulationFolders.Sanitize(segment, current.DirectorySeparator);
+            key += "\n" + name;
+            if (!_simulationFolders.TryGetValue(key, out var child) || child is null)
+            {
+                try
+                {
+                    child = await current.GetSubfolderAsync(name, cancellationToken).ConfigureAwait(false);
+                }
+                catch (FolderNotFoundException)
+                {
+                    child = await current.CreateAsync(name, isMessageFolder: true, cancellationToken).ConfigureAwait(false)
+                        ?? throw new IOException($"Ordner '{name}' konnte nicht angelegt werden.");
+                }
+
+                _simulationFolders[key] = child;
+            }
+
+            current = child;
+        }
+
+        return current;
     }
 
     private async Task<IMailFolder> GetDeletedItemsFolderAsync(CancellationToken cancellationToken)

@@ -21,7 +21,8 @@ else
         @foreach (var m in _mailboxes)
         {
             var total = m.StatusCounts.Values.Sum();
-            var catchAll = m.StatusCounts.GetValueOrDefault(RoutingStatus.RedirectedCatchAll);
+            var catchAll = m.StatusCounts.GetValueOrDefault(RoutingStatus.RedirectedCatchAll)
+                + m.StatusCounts.GetValueOrDefault(RoutingStatus.SimulatedCatchAll);
             var problems = m.StatusCounts.GetValueOrDefault(RoutingStatus.Failed) + m.StatusCounts.GetValueOrDefault(RoutingStatus.Error)
                 + m.StatusCounts.GetValueOrDefault(RoutingStatus.LoopDetected) + m.StatusCounts.GetValueOrDefault(RoutingStatus.Deferred);
             <section class="card">
@@ -29,7 +30,7 @@ else
                 <p class="muted">@m.Address · Bereich: @m.DepartmentName</p>
                 <p>
                     @if (!m.Enabled) { <span class="badge bad">Abholung aus</span> }
-                    @if (m.DryRun) { <span class="badge info">Testmodus</span> }
+                    @if (m.Mode != MailboxMode.Live) { <span class="badge info">@Display.Mode(m.Mode)</span> }
                     @if (!m.RulesEnabled) { <span class="badge warn">Regelbasis aus</span> }
                     else if (!m.AiEnabled) { <span class="badge warn">KI aus</span> }
                 </p>

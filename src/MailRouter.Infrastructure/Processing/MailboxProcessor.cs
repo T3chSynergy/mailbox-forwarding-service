@@ -9,10 +9,11 @@ using Microsoft.Extensions.Logging;
 namespace MailRouter.Infrastructure.Processing;
 
 /// <summary>Ergebnis eines Durchlaufs für ein Postfach.</summary>
-public sealed record MailboxRunResult(int Fetched, int Redirected, int DryRun, int Deferred, int Errors, int Skipped);
+public sealed record MailboxRunResult(int Fetched, int Redirected, int Simulated, int DryRun, int Deferred, int Errors, int Skipped);
 
 /// <summary>
 /// Verarbeitet ein Quellpostfach in einem Durchlauf: abholen, Regeln prüfen, umleiten, Original löschen, protokollieren.
+/// Im Testmodus wird nur protokolliert, in der Simulation statt der Umleitung im Postfach in Ordner je Regel verschoben.
 /// </summary>
 public sealed partial class MailboxProcessor(
     IMailSourceFactory sourceFactory,
@@ -32,7 +33,7 @@ public sealed partial class MailboxProcessor(
         ArgumentNullException.ThrowIfNull(options);
 
         var mailbox = settings.ToSourceMailbox();
-        int redirected = 0, dryRun = 0, deferred = 0, errors = 0, skipped = 0;
+        int redirected = 0, simulated = 0, dryRun = 0, deferred = 0, errors = 0, skipped = 0;
 
         await using var session = await sourceFactory.OpenAsync(settings, cancellationToken).ConfigureAwait(false);
         var messages = await session.FetchAsync(options.MaxMessagesPerRun, cancellationToken).ConfigureAwait(false);
@@ -46,6 +47,9 @@ public sealed partial class MailboxProcessor(
             {
                 case RoutingStatus.Redirected or RoutingStatus.RedirectedCatchAll:
                     redirected++;
+                    break;
+                case RoutingStatus.Simulated or RoutingStatus.SimulatedCatchAll:
+                    simulated++;
                     break;
                 case RoutingStatus.DryRun:
                     dryRun++;
@@ -64,7 +68,7 @@ public sealed partial class MailboxProcessor(
             await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
         }
 
-        return new MailboxRunResult(messages.Count, redirected, dryRun, deferred, errors, skipped);
+        return new MailboxRunResult(messages.Count, redirected, simulated, dryRun, deferred, errors, skipped);
     }
 
     /// <returns>Der protokollierte Status oder <c>null</c>, wenn die Mail übersprungen wurde.</returns>
@@ -129,9 +133,17 @@ public sealed partial class MailboxProcessor(
             return RoutingStatus.DryRun;
         }
 
+        var simulation = mailbox.Mode == MailboxMode.Simulation;
         try
         {
-            await redirector.RedirectAsync(fetched.Message, mailbox.Address, decision.Targets, cancellationToken).ConfigureAwait(false);
+            if (simulation)
+            {
+                await session.MoveToSimulationAsync(fetched, SimulationFolders.PathFor(decision), cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                await redirector.RedirectAsync(fetched.Message, mailbox.Address, decision.Targets, cancellationToken).ConfigureAwait(false);
+            }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -139,9 +151,20 @@ public sealed partial class MailboxProcessor(
             var final = state.Attempts >= options.MaxAttempts;
             state.Status = final ? ProcessingState.Failed : ProcessingState.Pending;
             var status = final ? RoutingStatus.Failed : RoutingStatus.Error;
-            Log(db, mailbox, mail, decision, status, now, $"Umleitung fehlgeschlagen (Versuch {state.Attempts}/{options.MaxAttempts}): {ex.Message}");
-            LogRedirectFailed(logger, ex, mailbox.Name, key, state.Attempts);
+            var what = simulation ? "Verschieben in den Simulationsordner" : "Umleitung";
+            Log(db, mailbox, mail, decision, status, now, $"{what} fehlgeschlagen (Versuch {state.Attempts}/{options.MaxAttempts}): {ex.Message}");
+            LogRedirectFailed(logger, ex, what, mailbox.Name, key, state.Attempts);
             return status;
+        }
+
+        if (simulation)
+        {
+            // Die Mail liegt jetzt im Simulationsordner; es wurde nichts versendet und es ist nichts zu löschen.
+            state.Status = ProcessingState.Simulated;
+            state.Attempts = 0;
+            var simulatedStatus = decision.Outcome == RoutingOutcome.CatchAll ? RoutingStatus.SimulatedCatchAll : RoutingStatus.Simulated;
+            Log(db, mailbox, mail, decision, simulatedStatus, now);
+            return simulatedStatus;
         }
 
         state.Status = ProcessingState.Redirected;
@@ -201,8 +224,8 @@ public sealed partial class MailboxProcessor(
 
     private static string Truncate(string value, int max) => value.Length <= max ? value : value[..max];
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Umleitung fehlgeschlagen für {Mailbox} / {MessageKey}, Versuch {Attempt}")]
-    private static partial void LogRedirectFailed(ILogger logger, Exception exception, string mailbox, string messageKey, int attempt);
+    [LoggerMessage(Level = LogLevel.Warning, Message = "{Action} fehlgeschlagen für {Mailbox} / {MessageKey}, Versuch {Attempt}")]
+    private static partial void LogRedirectFailed(ILogger logger, Exception exception, string action, string mailbox, string messageKey, int attempt);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Original konnte nicht gelöscht werden: {Mailbox} / {MessageKey}; nächster Versuch beim nächsten Durchlauf")]
     private static partial void LogDeleteFailed(ILogger logger, Exception exception, string mailbox, string messageKey);

@@ -17,6 +17,12 @@ public interface IMailSourceSession : IAsyncDisposable
 
     /// <summary>Löscht das Original (je nach Einstellung verschieben oder endgültig löschen).</summary>
     Task DeleteAsync(FetchedMessage message, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Simulation: verschiebt die Mail im Postfach in den Simulationsordner, darunter in den angegebenen
+    /// Unterordner (z. B. Regelname, Ziel). Fehlende Ordner werden angelegt.
+    /// </summary>
+    Task MoveToSimulationAsync(FetchedMessage message, IReadOnlyList<string> subfolders, CancellationToken cancellationToken);
 }
 
 /// <summary>Eine abgeholte Mail. <see cref="Uid"/> ist die IMAP-UID im Ordner.</summary>

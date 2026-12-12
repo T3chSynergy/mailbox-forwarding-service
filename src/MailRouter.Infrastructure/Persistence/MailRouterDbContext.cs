@@ -77,6 +77,7 @@ public sealed class MailRouterDbContext(DbContextOptions<MailRouterDbContext> op
             e.Property(x => x.ImapUsername).HasMaxLength(256);
             e.Property(x => x.ImapFolder).HasMaxLength(256);
             e.Property(x => x.DeletedItemsFolder).HasMaxLength(256);
+            e.Property(x => x.SimulationFolder).HasMaxLength(256);
             e.Property(x => x.ImapSecurity).HasConversion<string>().HasMaxLength(32);
             e.Property(x => x.DeleteMode).HasConversion<string>().HasMaxLength(32);
             e.Property(x => x.LastRunError).HasMaxLength(2000);
