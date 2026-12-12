@@ -78,39 +78,39 @@ $settingsFile = Join-Path $DataDir $defaults.SettingsName
 
 Write-MailRouterStep 'A. Programm'
 $hasExe = Test-Path -LiteralPath $exe
-Write-Check $hasExe "$exe vorhanden" 'Schritt 1: Install-MailRouterProgram.ps1'
+Write-Check -Ok $hasExe -Text "$exe vorhanden" -Hint 'Schritt 1: Install-MailRouterProgram.ps1'
 if ($hasExe) { Write-MailRouterInfo "Version $((Get-Item -LiteralPath $exe).VersionInfo.ProductVersion)" }
 
 $web = $null
 if (Test-Section 'B') {
     Write-MailRouterStep 'B. Datenordner'
     $hasData = Test-Path -LiteralPath $DataDir
-    Write-Check $hasData "$DataDir vorhanden" 'Schritt 2: Initialize-MailRouterDataDir.ps1'
+    Write-Check -Ok $hasData -Text "$DataDir vorhanden" -Hint 'Schritt 2: Initialize-MailRouterDataDir.ps1'
     if ($hasData) {
         $acl = Get-Acl -LiteralPath $DataDir
-        Write-Check $acl.AreAccessRulesProtected 'Rechte werden nicht geerbt' 'Schritt 2 erneut ausführen.'
+        Write-Check -Ok $acl.AreAccessRulesProtected -Text 'Rechte werden nicht geerbt' -Hint 'Schritt 2 erneut ausführen.'
         $sids = @($acl.Access | ForEach-Object {
                 try { $_.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value } catch { [string]$_.IdentityReference }
             })
         $broad = @($sids | Where-Object { $_ -in 'S-1-1-0', 'S-1-5-11', 'S-1-5-32-545' })
-        Write-Check ($broad.Count -eq 0) 'kein Zugriff für "Jeder", "Authentifizierte Benutzer" oder "Benutzer"' 'Schritt 2 erneut ausführen.'
+        Write-Check -Ok ($broad.Count -eq 0) -Text 'kein Zugriff für "Jeder", "Authentifizierte Benutzer" oder "Benutzer"' -Hint 'Schritt 2 erneut ausführen.'
     }
     $hasSettings = Test-Path -LiteralPath $settingsFile
-    Write-Check $hasSettings "$settingsFile vorhanden" 'Schritt 2: Initialize-MailRouterDataDir.ps1'
+    Write-Check -Ok $hasSettings -Text "$settingsFile vorhanden" -Hint 'Schritt 2: Initialize-MailRouterDataDir.ps1'
     if ($hasSettings) {
         try {
             $web = Get-MailRouterWebSetting -SettingsFile $settingsFile
-            Write-Check $true 'appsettings.json ist gültiges JSON'
+            Write-Check -Ok $true -Text 'appsettings.json ist gültiges JSON'
         }
         catch {
-            Write-Check $false 'appsettings.json ist gültiges JSON' $_.Exception.Message
+            Write-Check -Ok $false -Text 'appsettings.json ist gültiges JSON' -Hint $_.Exception.Message
         }
     }
     if ($web) {
         if ($web.CertificateThumbprint) {
             $cert = Get-Item -LiteralPath "Cert:\LocalMachine\My\$($web.CertificateThumbprint)" -ErrorAction SilentlyContinue
             $certOk = [bool]($cert -and $cert.HasPrivateKey -and $cert.NotAfter -gt (Get-Date))
-            Write-Check $certOk "Zertifikat $($web.CertificateThumbprint) vorhanden, mit privatem Schlüssel, gültig" 'Schritt 3: Set-MailRouterHttps.ps1'
+            Write-Check -Ok $certOk -Text "Zertifikat $($web.CertificateThumbprint) vorhanden, mit privatem Schlüssel, gültig" -Hint 'Schritt 3: Set-MailRouterHttps.ps1'
             if ($certOk -and $cert.NotAfter -lt (Get-Date).AddDays(30)) {
                 Write-Warning "Das Zertifikat läuft am $($cert.NotAfter.ToString('dd.MM.yyyy')) ab."
             }
@@ -119,48 +119,48 @@ if (Test-Section 'B') {
             Write-Warning 'Weboberfläche über HTTP ohne Zertifikat (AllowHttp). Nur für Testserver.'
         }
         else {
-            Write-Check $false 'HTTPS eingerichtet' 'Schritt 3: Set-MailRouterHttps.ps1 (ohne Zertifikat startet der Dienst nicht).'
+            Write-Check -Ok $false -Text 'HTTPS eingerichtet' -Hint 'Schritt 3: Set-MailRouterHttps.ps1 (ohne Zertifikat startet der Dienst nicht).'
         }
     }
 }
 
 if (Test-Section 'C') {
     Write-MailRouterStep 'C. Ereignisprotokoll'
-    Write-Check ([System.Diagnostics.EventLog]::SourceExists($defaults.EventSource)) "Ereignisquelle '$($defaults.EventSource)' registriert" 'Schritt 2 erneut ausführen.'
+    Write-Check -Ok ([System.Diagnostics.EventLog]::SourceExists($defaults.EventSource)) -Text "Ereignisquelle '$($defaults.EventSource)' registriert" -Hint 'Schritt 2 erneut ausführen.'
 }
 
 $running = $false
 if (Test-Section 'D') {
     Write-MailRouterStep 'D. Dienst'
     $cim = Get-CimInstance -ClassName Win32_Service -Filter "Name='$($defaults.ServiceName)'"
-    Write-Check ([bool]$cim) "Dienst $($defaults.ServiceName) eingerichtet" 'Schritt 4: Register-MailRouterService.ps1'
+    Write-Check -Ok ([bool]$cim) -Text "Dienst $($defaults.ServiceName) eingerichtet" -Hint 'Schritt 4: Register-MailRouterService.ps1'
     if ($cim) {
         Write-MailRouterInfo "Konto: $($cim.StartName), Start: $($cim.StartMode)"
-        Write-Check ($cim.StartName -ne 'LocalSystem') 'läuft unter einem eigenen Dienstkonto' 'Schritt 4 mit -ServiceAccount ausführen.'
-        Write-Check ($cim.PathName -like "*$exe*") 'Programmpfad zeigt auf den Programmordner' 'Schritt 4 erneut ausführen.'
-        Write-Check ($cim.PathName -like "*--DataDirectory*$($DataDir.TrimEnd('\'))*") 'Datenordner steht in der Kommandozeile des Dienstes' 'Schritt 4 erneut ausführen.'
+        Write-Check -Ok ($cim.StartName -ne 'LocalSystem') -Text 'läuft unter einem eigenen Dienstkonto' -Hint 'Schritt 4 mit -ServiceAccount ausführen.'
+        Write-Check -Ok ($cim.PathName -like "*$exe*") -Text 'Programmpfad zeigt auf den Programmordner' -Hint 'Schritt 4 erneut ausführen.'
+        Write-Check -Ok ($cim.PathName -like "*--DataDirectory*$($DataDir.TrimEnd('\'))*") -Text 'Datenordner steht in der Kommandozeile des Dienstes' -Hint 'Schritt 4 erneut ausführen.'
         if ($cim.StartName -ne 'LocalSystem') {
             try {
                 $svc = Resolve-MailRouterAccount -Name $cim.StartName
-                Write-Check (Test-MailRouterServiceLogonRight -Sid $svc.Sid) "Recht 'Anmelden als Dienst' für $($svc.Account)" 'Schritt 2 erneut ausführen bzw. GPO prüfen.'
+                Write-Check -Ok (Test-MailRouterServiceLogonRight -Sid $svc.Sid) -Text "Recht 'Anmelden als Dienst' für $($svc.Account)" -Hint 'Schritt 2 erneut ausführen bzw. GPO prüfen.'
             }
             catch {
-                Write-Check $false "Dienstkonto $($cim.StartName) lässt sich auflösen" $_.Exception.Message
+                Write-Check -Ok $false -Text "Dienstkonto $($cim.StartName) lässt sich auflösen" -Hint $_.Exception.Message
             }
         }
         $running = $cim.State -eq 'Running'
-        Write-Check $running 'Dienst läuft' "Start-Service $($defaults.ServiceName); Ursache steht im Ereignisprotokoll (Anwendung)."
+        Write-Check -Ok $running -Text 'Dienst läuft' -Hint "Start-Service $($defaults.ServiceName); Ursache steht im Ereignisprotokoll (Anwendung)."
     }
 }
 
 if (Test-Section 'E') {
     Write-MailRouterStep 'E. Datenbank und Schlüssel'
     $db = Join-Path $DataDir 'mailrouter.db'
-    Write-Check (Test-Path -LiteralPath $db) "$db vorhanden" 'Wird beim ersten Start des Dienstes angelegt.'
+    Write-Check -Ok (Test-Path -LiteralPath $db) -Text "$db vorhanden" -Hint 'Wird beim ersten Start des Dienstes angelegt.'
     foreach ($wrong in (Join-Path $env:SystemRoot 'System32\mailrouter.db'), (Join-Path $InstallDir 'mailrouter.db')) {
-        Write-Check (-not (Test-Path -LiteralPath $wrong)) "keine Datenbank unter $wrong"
+        Write-Check -Ok (-not (Test-Path -LiteralPath $wrong)) -Text "keine Datenbank unter $wrong"
     }
-    Write-Check (-not (Test-Path -LiteralPath (Join-Path $InstallDir 'keys'))) 'keine Schlüssel im Programmordner'
+    Write-Check -Ok (-not (Test-Path -LiteralPath (Join-Path $InstallDir 'keys'))) -Text 'keine Schlüssel im Programmordner'
 }
 
 if (Test-Section 'F') {
@@ -178,7 +178,7 @@ if (Test-Section 'F') {
         }
     }
     if (-not $Url) {
-        Write-Check $false 'Adresse der Oberfläche bekannt' 'Mit -Url angeben.'
+        Write-Check -Ok $false -Text 'Adresse der Oberfläche bekannt' -Hint 'Mit -Url angeben.'
     }
     else {
         Write-MailRouterInfo "Adresse: $Url"
@@ -202,19 +202,19 @@ if (Test-Section 'F') {
                 $_.Exception.Response.Close()
             }
         }
-        Write-Check ($status -ne 0) 'Oberfläche antwortet' "$errorText Läuft der Dienst? Stimmt der Name mit dem Zertifikat überein und vertraut der Server dem Zertifikat?"
+        Write-Check -Ok ($status -ne 0) -Text 'Oberfläche antwortet' -Hint "$errorText Läuft der Dienst? Stimmt der Name mit dem Zertifikat überein und vertraut der Server dem Zertifikat?"
         if ($status -ne 0) {
-            Write-Check ($status -eq 401 -and $authenticate -match 'Negotiate') "ohne Anmeldung abgewiesen (Status $status, verlangt Windows-Anmeldung)"
+            Write-Check -Ok ($status -eq 401 -and $authenticate -match 'Negotiate') -Text "ohne Anmeldung abgewiesen (Status $status, verlangt Windows-Anmeldung)"
             try {
                 $request = [Net.HttpWebRequest]::Create($Url)
                 $request.Timeout = 30000
                 $request.UseDefaultCredentials = $true
                 $response = $request.GetResponse()
-                Write-Check ([int]$response.StatusCode -eq 200) "mit Windows-Anmeldung als $env:USERNAME erreichbar (Status $([int]$response.StatusCode))"
+                Write-Check -Ok ([int]$response.StatusCode -eq 200) -Text "mit Windows-Anmeldung als $env:USERNAME erreichbar (Status $([int]$response.StatusCode))"
                 $response.Close()
             }
             catch [Net.WebException] {
-                Write-Check $false "mit Windows-Anmeldung als $env:USERNAME erreichbar" $_.Exception.Message
+                Write-Check -Ok $false -Text "mit Windows-Anmeldung als $env:USERNAME erreichbar" -Hint $_.Exception.Message
             }
         }
     }
@@ -224,7 +224,7 @@ if (Test-Section 'G') {
     Write-MailRouterStep 'G. Fehler im Ereignisprotokoll (letzte Stunde)'
     $events = @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = (Get-Date).AddHours(-1); Level = 1, 2 } -ErrorAction SilentlyContinue |
             Where-Object { $_.ProviderName -eq $defaults.EventSource -or ($_.ProviderName -in '.NET Runtime', 'Application Error' -and $_.Message -match 'MailRouter') })
-    Write-Check ($events.Count -eq 0) "keine Fehler des Dienstes ($($events.Count) gefunden)"
+    Write-Check -Ok ($events.Count -eq 0) -Text "keine Fehler des Dienstes ($($events.Count) gefunden)"
     foreach ($e in ($events | Select-Object -First 3)) {
         Write-MailRouterInfo ("{0:HH:mm:ss} [{1}] {2}" -f $e.TimeCreated, $e.ProviderName, (($e.Message -split "`r?`n") | Select-Object -First 4 | Out-String).Trim())
     }

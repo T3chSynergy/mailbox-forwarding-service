@@ -178,7 +178,7 @@ function Get-MailRouterServiceLogonEntry {
         Einträge der lokalen Richtlinie "Anmelden als Dienst" (SeServiceLogonRight), wie secedit sie ausgibt.
     #>
     [CmdletBinding()]
-    [OutputType([string[]])]
+    [OutputType([object[]])]
     param()
     $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ('mailrouter-secedit-' + [guid]::NewGuid().ToString('N') + '.inf')
     try {
