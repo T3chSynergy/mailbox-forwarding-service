@@ -5,7 +5,9 @@
     Schritt 1 der Installation (und jedes Update): Programm in den Programmordner kopieren.
 
 .DESCRIPTION
-    Erwartet die veröffentlichte Anwendung im Ordner -Source:
+    Erwartet die veröffentlichte Anwendung im Ordner -Source. Sie steht im
+    Ordner "publish" des Artefakts "mailrouter-win-x64" aus GitHub Actions
+    (Workflow "PR-Checks") oder wird selbst erzeugt:
       dotnet publish src/MailRouter.Service -c Release -r win-x64 --self-contained -o publish
 
     Das Skript
@@ -24,7 +26,7 @@
     Programmordner. Vorgabe: "C:\Program Files\MailRouter".
 
 .EXAMPLE
-    .\Install-MailRouterProgram.ps1 -Source C:\Temp\publish
+    .\Install-MailRouterProgram.ps1 -Source C:\Temp\mailrouter-win-x64\publish
 #>
 [CmdletBinding()]
 param(

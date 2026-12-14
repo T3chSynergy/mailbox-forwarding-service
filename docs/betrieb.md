@@ -73,18 +73,37 @@ Kennwort läuft nicht ab); später kann es ein gMSA werden
 
 ## Installation
 
-Auf dem Build-Rechner veröffentlichen:
+Das Installationspaket kommt aus GitHub Actions: im Workflow „PR-Checks“ den
+letzten erfolgreichen Lauf auf `main` öffnen und unten das Artefakt
+`mailrouter-win-x64` herunterladen. Es wird nur gebaut, wenn die
+Probe-Installation in der CI gelungen ist, und 14 Tage aufbewahrt; danach den
+Workflow über „Run workflow“ neu starten. Das Paket enthält:
+
+| Inhalt | Zweck |
+| --- | --- |
+| `publish` | Programm (eigenständig, ohne installiertes .NET lauffähig) |
+| `deploy\windows` | Schritt-Skripte |
+| `COMMIT.txt` | Git-Stand, aus dem das Paket gebaut wurde |
+
+Ohne GitHub lässt sich dasselbe auf einem Build-Rechner mit .NET-SDK erzeugen:
 
 ```bash
 dotnet publish src/MailRouter.Service -c Release -r win-x64 --self-contained -o publish
 ```
 
-Den Ordner `publish` und `deploy/windows` auf den Server kopieren. Dann in
-`deploy\windows`:
+Das Paket auf dem Server entpacken, z. B. nach `C:\Temp\mailrouter-win-x64`.
+Weil die Datei aus dem Internet stammt, sperrt Windows die Skripte; einmal
+entsperren:
+
+```powershell
+Get-ChildItem C:\Temp\mailrouter-win-x64 -Recurse | Unblock-File
+```
+
+Dann in `deploy\windows`:
 
 ```powershell
 # Schritt 1: Programm
-.\Install-MailRouterProgram.ps1 -Source C:\Temp\publish
+.\Install-MailRouterProgram.ps1 -Source C:\Temp\mailrouter-win-x64\publish
 .\Test-MailRouter.ps1 -Until A
 
 # Schritt 2: Datenordner und Rechte
@@ -121,8 +140,11 @@ migriert.
 
 ### Update
 
+Neues Paket wie oben herunterladen, entpacken und entsperren, dann aus seinem
+`deploy\windows`:
+
 ```powershell
-.\Install-MailRouterProgram.ps1 -Source C:\Temp\publish
+.\Install-MailRouterProgram.ps1 -Source C:\Temp\mailrouter-win-x64\publish
 .\Test-MailRouter.ps1
 ```
 

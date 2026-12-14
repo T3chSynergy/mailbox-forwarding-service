@@ -3,6 +3,8 @@
 # lokal genauso ausführen. Der Job "dotnet" baut die Lösung, prüft die
 # Formatierung und führt die Tests aus. Die beiden Windows-Jobs prüfen die
 # Installationsskripte und spielen die Installation als Dienst komplett durch.
+# Ist die Probe-Installation gelungen, steht das Installationspaket als Artefakt
+# "mailrouter-win-x64" am Lauf (Programm und Schritt-Skripte, 14 Tage).
 name: PR-Checks
 
 on:
@@ -313,6 +315,22 @@ jobs:
             -ServiceAccount $account -Credential $cred
           & ./deploy/windows/Test-MailRouter.ps1 -InstallDir $env:INSTALL_DIR -DataDir $env:DATA_DIR
           if ($LASTEXITCODE -ne 0) { throw "Abnahme nach Update: $LASTEXITCODE Fehler" }
+
+      - name: Installationspaket zusammenstellen
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $package = Join-Path $env:RUNNER_TEMP 'mailrouter-win-x64'
+          New-Item -ItemType Directory -Path "$package\deploy" -Force | Out-Null
+          Copy-Item -LiteralPath "$env:RUNNER_TEMP\publish" -Destination "$package\publish" -Recurse
+          Copy-Item -LiteralPath deploy\windows -Destination "$package\deploy\windows" -Recurse
+          "$env:GITHUB_SHA" | Set-Content -LiteralPath "$package\COMMIT.txt" -Encoding ASCII
+
+      - name: Artefakt "mailrouter-win-x64" (für Install-MailRouterProgram.ps1 -Source)
+        uses: actions/upload-artifact@v5
+        with:
+          name: mailrouter-win-x64
+          path: ${{ runner.temp }}/mailrouter-win-x64
+          retention-days: 14
 
       - name: Diagnose bei Fehlern
         if: failure()
