@@ -1,0 +1,18 @@
+@* Ergebnis eines Verbindungstests: je Schritt OK oder Fehler. *@
+@if (Checks is { Count: > 0 } checks)
+{
+    <ul class="checks">
+        @foreach (var check in checks)
+        {
+            <li>
+                <span class="badge @(check.Ok ? "ok" : "bad")">@(check.Ok ? "OK" : "Fehler")</span>
+                @check.Text
+            </li>
+        }
+    </ul>
+}
+
+@code {
+    [Parameter]
+    public IReadOnlyList<ConnectionCheck>? Checks { get; set; }
+}

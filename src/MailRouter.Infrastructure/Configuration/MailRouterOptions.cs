@@ -68,6 +68,15 @@ public sealed class AiSettings
 
     public bool UseJsonSchema { get; set; } = true;
 
+    /// <summary>
+    /// Proxy der Windows-Interneteinstellungen des Dienstkontos benutzen (Vorgabe). Aus = Open WebUI direkt ansprechen,
+    /// z. B. wenn der Proxy interne Adressen nicht erreicht.
+    /// </summary>
+    public bool UseProxy { get; set; } = true;
+
+    /// <summary>HTTP-Handler für die KI-Verbindung, mit oder ohne Proxy.</summary>
+    public HttpMessageHandler CreateHttpHandler() => new HttpClientHandler { UseProxy = UseProxy };
+
     public OpenAiCompatibleOptions ToOptions(ISecretProtector protector)
     {
         ArgumentNullException.ThrowIfNull(protector);

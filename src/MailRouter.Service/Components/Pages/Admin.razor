@@ -1,5 +1,6 @@
 @page "/admin"
 @inject AdminService AdminService
+@inject ConnectionTestService ConnectionTests
 @inject CurrentUser CurrentUser
 
 <PageTitle>Administration – MailRouter</PageTitle>
@@ -23,6 +24,11 @@ else
             <input type="checkbox" checked="@_aiEnabled" @onchange="SetAiAsync" />
             KI global eingeschaltet. Aus = KI-Regeln werden in allen Postfächern übersprungen, normale Regeln arbeiten weiter.
         </label>
+        <p>
+            <button @onclick="TestAiAsync" disabled="@_testingAi">@(_testingAi ? "Prüfe …" : "KI-Verbindung testen")</button>
+            <span class="hint">stellt der KI eine Probefrage mit den Einstellungen aus appsettings.json</span>
+        </p>
+        <ConnectionCheckList Checks="_aiChecks" />
     </section>
 
     <section class="panel">
@@ -120,6 +126,26 @@ else
     private int? _renameId;
     private string _renameName = string.Empty;
     private string? _error;
+    private bool _testingAi;
+    private IReadOnlyList<ConnectionCheck>? _aiChecks;
+
+    private async Task TestAiAsync()
+    {
+        _testingAi = true;
+        _aiChecks = null;
+        try
+        {
+            _aiChecks = await ConnectionTests.TestAiAsync(await CurrentUser.GetAsync(), CancellationToken.None);
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            _aiChecks = [new ConnectionCheck(false, ex.Message)];
+        }
+        finally
+        {
+            _testingAi = false;
+        }
+    }
 
     protected override async Task OnInitializedAsync()
     {

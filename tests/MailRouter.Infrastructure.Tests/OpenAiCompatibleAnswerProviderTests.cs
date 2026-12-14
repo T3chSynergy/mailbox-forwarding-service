@@ -59,6 +59,17 @@ public sealed class OpenAiCompatibleAnswerProviderTests
     }
 
     [Fact]
+    public async Task HttpError_IncludesServerDetail()
+    {
+        var provider = CreateProvider(new StubHandler(HttpStatusCode.NotFound, "{\"detail\":\"Model not found\"}"));
+
+        var ex = await Assert.ThrowsAsync<AiUnavailableException>(() => provider.AskAsync(Mail, LetterQuestion, TestContext.Current.CancellationToken));
+
+        Assert.Contains("HTTP 404", ex.Message, StringComparison.Ordinal);
+        Assert.Contains("Model not found", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task NetworkError_ThrowsAiUnavailable()
     {
         var provider = CreateProvider(new StubHandler(throwOnSend: true));

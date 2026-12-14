@@ -252,6 +252,7 @@ nur lesen. Der Datenordner selbst steht in der Kommandozeile des Dienstes
 | `Smtp` | Exchange-Empfangsconnector für das Umleiten. `Smtp:Host` leer = noch kein Connector; dann arbeiten nur Testmodus und Simulation |
 | `Ai.Enabled` | Globaler KI-Schalter |
 | `Ai.Endpoint`, `Ai.Model` | Open WebUI: `https://<server>/api/chat/completions` und Modell-ID |
+| `Ai.UseProxy` | `true` (Vorgabe): Proxy aus den Windows-Interneteinstellungen des Dienstkontos. `false`: Open WebUI direkt ansprechen, wenn der Proxy die interne Adresse nicht erreicht |
 | `Mailboxes[]` | Nur für die **einmalige Übernahme** beim ersten Start (solange die Datenbank keine Postfächer hat). Danach werden Postfächer und Regeln in der Weboberfläche gepflegt. |
 | `WorkerEnabled` | Abholung an (Standard). Aus = nur Weboberfläche |
 | `Web:AdminGroups` | AD-Gruppen mit Zugriff auf die Administration |
@@ -360,15 +361,22 @@ in der Oberfläche neu eingeben, `ApiKeyProtected` und `PasswordProtected` mit
 
 ## Erster Einsatz
 
-1. In der Administration einen Bereich anlegen, die AD-Gruppen des Bereichs
-   zuordnen und das Postfach anlegen (neue Postfächer starten im Testmodus).
-2. Regeln anlegen und mit dem Regeltest an Beispieltexten prüfen.
-3. Einige Tage laufen lassen und im Routing-Protokoll prüfen, ob die Regeln
+1. In der Administration mit **„KI-Verbindung testen“** prüfen, ob Open WebUI
+   antwortet. Das Ergebnis nennt Endpunkt, Modell, ob über den Proxy verbunden
+   wurde, und bei Fehlern einen Hinweis (Schlüssel, Adresse, Proxy, Zertifikat).
+2. Einen Bereich anlegen, die AD-Gruppen des Bereichs zuordnen und das Postfach
+   anlegen (neue Postfächer starten im Testmodus). Vor dem Speichern mit
+   **„IMAP-Verbindung testen“** prüfen: Verbindung, Anmeldung, Ordner und Anzahl
+   der Mails, je nach Betriebsart auch Papierkorb bzw. Simulationsordner. Im
+   Postfach wird dabei nichts verändert; ohne neues Passwort gilt das
+   gespeicherte.
+3. Regeln anlegen und mit dem Regeltest an Beispieltexten prüfen.
+4. Einige Tage laufen lassen und im Routing-Protokoll prüfen, ob die Regeln
    richtig greifen und die Konfidenzwerte passen.
-4. Optional auf „Simulation“ stellen: Die Mails werden dann in Ordner je Regel
+5. Optional auf „Simulation“ stellen: Die Mails werden dann in Ordner je Regel
    und Ziel verschoben, sodass der Bereich die Verteilung in Outlook ansehen
    kann. Das geht auch ohne Exchange-Connector.
-5. Auf der Regelseite die Betriebsart auf „Umleiten“ stellen. Mails, die im
+6. Auf der Regelseite die Betriebsart auf „Umleiten“ stellen. Mails, die im
    Testmodus ausgewertet wurden und noch im Posteingang liegen, werden dann
    normal umgeleitet.
 

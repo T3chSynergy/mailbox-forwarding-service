@@ -48,7 +48,8 @@ builder.Services.AddDbContextFactory<MailRouterDbContext>(db =>
 
 // Verarbeitung
 builder.Services.AddSingleton(sp => options.Ai.ToOptions(sp.GetRequiredService<ISecretProtector>()));
-builder.Services.AddHttpClient<IAiAnswerProvider, OpenAiCompatibleAnswerProvider>(c => c.Timeout = Timeout.InfiniteTimeSpan);
+builder.Services.AddHttpClient<IAiAnswerProvider, OpenAiCompatibleAnswerProvider>(c => c.Timeout = Timeout.InfiniteTimeSpan)
+    .ConfigurePrimaryHttpMessageHandler(options.Ai.CreateHttpHandler);
 builder.Services.AddTransient<RoutingEngine>();
 builder.Services.AddSingleton(options.Smtp);
 builder.Services.AddSingleton<IMailRedirector, SmtpRedirector>();
@@ -85,6 +86,7 @@ builder.Services.AddRazorComponents().AddInteractiveServerComponents();
 builder.Services.AddTransient<AccessService>();
 builder.Services.AddTransient<MailboxService>();
 builder.Services.AddTransient<AdminService>();
+builder.Services.AddTransient<ConnectionTestService>();
 builder.Services.AddScoped<CurrentUser>();
 
 var app = builder.Build();
