@@ -128,3 +128,5 @@ tr.detail pre, .result pre { margin: 0; white-space: pre-wrap; font-size: 13px; 
   background: var(--warn-bg);
   color: var(--warn);
 }
+.checks { list-style: none; padding-left: 0; }
+.checks li { margin: 4px 0; }

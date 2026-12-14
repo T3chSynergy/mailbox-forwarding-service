@@ -5,6 +5,7 @@ using MailKit.Security;
 using MailRouter.Core.Ai;
 using MailRouter.Core.Model;
 using MailRouter.Core.Routing;
+using MailRouter.Infrastructure.Application;
 using MailRouter.Infrastructure.Configuration;
 using MailRouter.Infrastructure.Mail;
 using MailRouter.Infrastructure.Persistence;
@@ -195,6 +196,31 @@ public sealed class MailServerIntegrationTests : IDisposable
         var second = await processor.ProcessAsync(mailbox, new MailRouterOptions(), true, ct);
         Assert.Equal(1, second.Simulated);
         Assert.Equal(2, await CountAsync(source, $"Simulation{separator}Buchstabe{separator}{SimulationFolders.Sanitize(target, separator)}", ct));
+    }
+
+    [Fact]
+    public async Task ImapConnectionTest_OpensFolder_AndReportsMissingFolder()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var user = Address("verbindung");
+        var message = TestMails.Create($"conn-{_run}@example.com");
+        message.To.Clear();
+        message.To.Add(MailboxAddress.Parse(user));
+        await SendAsync(message, ct);
+        await WaitForCountAsync(user, 1, ct);
+        var settings = new ImapSettings { Host = _host, Port = ImapPort, Security = SecureSocketOptions.None, Username = user, Password = "egal" };
+
+        var ok = await ConnectionTestService.TestImapAsync(settings, MailboxMode.Simulation, ct);
+
+        Assert.All(ok, c => Assert.True(c.Ok, c.Text));
+        Assert.Contains(ok, c => c.Text.Contains("1 Mails", StringComparison.Ordinal));
+        Assert.Contains(ok, c => c.Text.Contains("Simulationsordner", StringComparison.Ordinal));
+        Assert.Equal(1, await CountAsync(user, "INBOX", ct));
+
+        settings.Folder = "GibtEsNicht";
+        var missing = await ConnectionTestService.TestImapAsync(settings, MailboxMode.DryRun, ct);
+        Assert.False(missing[^1].Ok);
+        Assert.Contains("GibtEsNicht", missing[^1].Text, StringComparison.Ordinal);
     }
 
     private async Task<char> SeparatorAsync(string user, CancellationToken ct)

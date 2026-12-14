@@ -37,7 +37,10 @@ public sealed class OpenAiCompatibleAnswerProvider(HttpClient httpClient, OpenAi
             using var response = await httpClient.SendAsync(request, timeout.Token).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
             {
-                throw new AiUnavailableException($"KI-Schnittstelle antwortet mit HTTP {(int)response.StatusCode}.");
+                var detail = await response.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false);
+                detail = detail.Length > 300 ? detail[..300] + " …" : detail;
+                throw new AiUnavailableException(
+                    $"KI-Schnittstelle antwortet mit HTTP {(int)response.StatusCode}{(string.IsNullOrWhiteSpace(detail) ? "." : ": " + detail.Trim())}");
             }
 
             var json = await response.Content.ReadFromJsonAsync<JsonNode>(timeout.Token).ConfigureAwait(false);

@@ -22,6 +22,7 @@ public sealed class ConfigurationTests
         Assert.Equal(["example.org"], options.AllowedTargetDomains);
         Assert.True(options.Ai.Enabled);
         Assert.Equal(new Uri("https://openwebui.example.org/api/chat/completions"), options.Ai.Endpoint);
+        Assert.True(options.Ai.UseProxy);
 
         var mailbox = Assert.Single(options.Mailboxes);
         Assert.Equal(DeleteMode.MoveToDeletedItems, mailbox.Imap.DeleteMode);
@@ -36,6 +37,16 @@ public sealed class ConfigurationTests
         Assert.Equal(["sachbearbeiter-k@example.org"], rule.Mappings[1].Targets);
 
         Assert.Empty(MailboxValidation.Validate(mailbox, new RuleValidator(options.AllowedTargetDomains), options.Smtp.IsConfigured));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AiHandler_UsesProxyOnlyWhenConfigured(bool useProxy)
+    {
+        using var handler = new AiSettings { UseProxy = useProxy }.CreateHttpHandler();
+
+        Assert.Equal(useProxy, Assert.IsType<HttpClientHandler>(handler).UseProxy);
     }
 
     [Fact]

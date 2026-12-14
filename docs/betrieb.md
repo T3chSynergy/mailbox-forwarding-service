@@ -73,18 +73,37 @@ Kennwort läuft nicht ab); später kann es ein gMSA werden
 
 ## Installation
 
-Auf dem Build-Rechner veröffentlichen:
+Das Installationspaket kommt aus GitHub Actions: im Workflow „PR-Checks“ den
+letzten erfolgreichen Lauf auf `main` öffnen und unten das Artefakt
+`mailrouter-win-x64` herunterladen. Es wird nur gebaut, wenn die
+Probe-Installation in der CI gelungen ist, und 14 Tage aufbewahrt; danach den
+Workflow über „Run workflow“ neu starten. Das Paket enthält:
+
+| Inhalt | Zweck |
+| --- | --- |
+| `publish` | Programm (eigenständig, ohne installiertes .NET lauffähig) |
+| `deploy\windows` | Schritt-Skripte |
+| `COMMIT.txt` | Git-Stand, aus dem das Paket gebaut wurde |
+
+Ohne GitHub lässt sich dasselbe auf einem Build-Rechner mit .NET-SDK erzeugen:
 
 ```bash
 dotnet publish src/MailRouter.Service -c Release -r win-x64 --self-contained -o publish
 ```
 
-Den Ordner `publish` und `deploy/windows` auf den Server kopieren. Dann in
-`deploy\windows`:
+Das Paket auf dem Server entpacken, z. B. nach `C:\Temp\mailrouter-win-x64`.
+Weil die Datei aus dem Internet stammt, sperrt Windows die Skripte; einmal
+entsperren:
+
+```powershell
+Get-ChildItem C:\Temp\mailrouter-win-x64 -Recurse | Unblock-File
+```
+
+Dann in `deploy\windows`:
 
 ```powershell
 # Schritt 1: Programm
-.\Install-MailRouterProgram.ps1 -Source C:\Temp\publish
+.\Install-MailRouterProgram.ps1 -Source C:\Temp\mailrouter-win-x64\publish
 .\Test-MailRouter.ps1 -Until A
 
 # Schritt 2: Datenordner und Rechte
@@ -121,8 +140,11 @@ migriert.
 
 ### Update
 
+Neues Paket wie oben herunterladen, entpacken und entsperren, dann aus seinem
+`deploy\windows`:
+
 ```powershell
-.\Install-MailRouterProgram.ps1 -Source C:\Temp\publish
+.\Install-MailRouterProgram.ps1 -Source C:\Temp\mailrouter-win-x64\publish
 .\Test-MailRouter.ps1
 ```
 
@@ -177,8 +199,34 @@ liegt.
   Weboberfläche“ für den Port an.
 - **Kerberos:** für den DNS-Namen, unter dem die Oberfläche erreichbar ist, einen
   SPN auf dem Dienstkonto eintragen, z. B.
-  `setspn -S HTTP/mailrouter.example.org DOMAENE\svc-mailrouter`. Ohne SPN
-  fällt die Anmeldung auf NTLM zurück.
+  `setspn -S HTTP/mailrouter.example.org DOMAENE\svc-mailrouter`. Gibt es für den
+  Namen gar keinen SPN, fällt die Anmeldung auf NTLM zurück. Gehört der Name
+  aber schon einem anderen Konto, scheitert sie (siehe nächster Abschnitt).
+
+### Server, auf dem schon ein IIS läuft
+
+- **Port:** Kestrel und IIS können sich Port 443 nicht teilen. MailRouter
+  bekommt einen eigenen Port, z. B.
+  `.\Set-MailRouterHttps.ps1 … -Port 8443 -OpenFirewall`; die Oberfläche ist
+  dann unter `https://<name>:8443` erreichbar.
+- **Zertifikat:** Das Zertifikat des IIS lässt sich mitnutzen, wenn der Name, unter
+  dem MailRouter aufgerufen wird, darin steht. Wird es im IIS erneuert, bekommt
+  MailRouter das nicht mit: `Set-MailRouterHttps.ps1` mit dem neuen
+  Fingerabdruck ausführen.
+- **Nicht den Rechnernamen des Servers verwenden.** Für den Rechnernamen stellt
+  die Domäne Kerberos-Tickets für das Computerkonto aus, mit dem auch der IIS
+  arbeitet. Das Dienstkonto von MailRouter kann sie nicht lesen; die Anmeldung
+  scheitert, auch wenn das Kennwort von Hand eingegeben wird. Ein SPN
+  `HTTP/<rechnername>` auf dem Dienstkonto würde dafür die Windows-Anmeldung des
+  IIS stören. Stattdessen:
+  1. im DNS einen **A-Eintrag** (kein CNAME) für MailRouter anlegen, z. B.
+     `mailrouter.example.org`, auf die IP des Servers,
+  2. `setspn -S HTTP/mailrouter.example.org DOMAENE\svc-mailrouter`,
+  3. ein Zertifikat mit diesem Namen einspielen und `Set-MailRouterHttps.ps1`
+     mit seinem Fingerabdruck ausführen, Dienst neu starten.
+
+  Bis dahin funktioniert auf dem Server selbst `https://localhost:<port>`
+  (Anmeldung per NTLM, mit Zertifikatswarnung).
 - **Administration:** wer Bereiche, AD-Gruppen und Postfächer verwalten darf,
   steht in `Web:AdminGroups` (AD-Gruppen im Format `DOMAENE\Gruppe`). Alle
   anderen Rechte vergibt die Administration in der Oberfläche: je Bereich
@@ -204,6 +252,7 @@ nur lesen. Der Datenordner selbst steht in der Kommandozeile des Dienstes
 | `Smtp` | Exchange-Empfangsconnector für das Umleiten. `Smtp:Host` leer = noch kein Connector; dann arbeiten nur Testmodus und Simulation |
 | `Ai.Enabled` | Globaler KI-Schalter |
 | `Ai.Endpoint`, `Ai.Model` | Open WebUI: `https://<server>/api/chat/completions` und Modell-ID |
+| `Ai.UseProxy` | `true` (Vorgabe): Proxy aus den Windows-Interneteinstellungen des Dienstkontos. `false`: Open WebUI direkt ansprechen, wenn der Proxy die interne Adresse nicht erreicht |
 | `Mailboxes[]` | Nur für die **einmalige Übernahme** beim ersten Start (solange die Datenbank keine Postfächer hat). Danach werden Postfächer und Regeln in der Weboberfläche gepflegt. |
 | `WorkerEnabled` | Abholung an (Standard). Aus = nur Weboberfläche |
 | `Web:AdminGroups` | AD-Gruppen mit Zugriff auf die Administration |
@@ -312,15 +361,22 @@ in der Oberfläche neu eingeben, `ApiKeyProtected` und `PasswordProtected` mit
 
 ## Erster Einsatz
 
-1. In der Administration einen Bereich anlegen, die AD-Gruppen des Bereichs
-   zuordnen und das Postfach anlegen (neue Postfächer starten im Testmodus).
-2. Regeln anlegen und mit dem Regeltest an Beispieltexten prüfen.
-3. Einige Tage laufen lassen und im Routing-Protokoll prüfen, ob die Regeln
+1. In der Administration mit **„KI-Verbindung testen“** prüfen, ob Open WebUI
+   antwortet. Das Ergebnis nennt Endpunkt, Modell, ob über den Proxy verbunden
+   wurde, und bei Fehlern einen Hinweis (Schlüssel, Adresse, Proxy, Zertifikat).
+2. Einen Bereich anlegen, die AD-Gruppen des Bereichs zuordnen und das Postfach
+   anlegen (neue Postfächer starten im Testmodus). Vor dem Speichern mit
+   **„IMAP-Verbindung testen“** prüfen: Verbindung, Anmeldung, Ordner und Anzahl
+   der Mails, je nach Betriebsart auch Papierkorb bzw. Simulationsordner. Im
+   Postfach wird dabei nichts verändert; ohne neues Passwort gilt das
+   gespeicherte.
+3. Regeln anlegen und mit dem Regeltest an Beispieltexten prüfen.
+4. Einige Tage laufen lassen und im Routing-Protokoll prüfen, ob die Regeln
    richtig greifen und die Konfidenzwerte passen.
-4. Optional auf „Simulation“ stellen: Die Mails werden dann in Ordner je Regel
+5. Optional auf „Simulation“ stellen: Die Mails werden dann in Ordner je Regel
    und Ziel verschoben, sodass der Bereich die Verteilung in Outlook ansehen
    kann. Das geht auch ohne Exchange-Connector.
-5. Auf der Regelseite die Betriebsart auf „Umleiten“ stellen. Mails, die im
+6. Auf der Regelseite die Betriebsart auf „Umleiten“ stellen. Mails, die im
    Testmodus ausgewertet wurden und noch im Posteingang liegen, werden dann
    normal umgeleitet.
 
@@ -344,8 +400,9 @@ nicht stimmt. Meldungen des Dienstes stehen im Ereignisprotokoll „Anwendung“
 | Dienst startet nicht, Meldung „kein Zertifikat eingestellt“ | Schritt 3 fehlt: `Set-MailRouterHttps.ps1` |
 | Dienst startet nicht, Fehler 1069 „Anmeldung fehlgeschlagen“ | Kennwort des Dienstkontos falsch oder geändert, oder das Recht „Anmelden als Dienst“ fehlt (GPO): Schritt 4 bzw. Schritt 2 erneut ausführen |
 | „Zum Zertifikat … fehlt der private Schlüssel“ | Das Dienstkonto darf den privaten Schlüssel nicht lesen: Schritt 3 erneut ausführen |
-| Dienst startet nicht nach einer Änderung an `appsettings.json` | JSON fehlerhaft (Komma, Anführungszeichen); `Test-MailRouter.ps1 -Until B` prüft das |
+| Dienst startet nicht nach einer Änderung an `appsettings.json` (Fehler 1053) | JSON fehlerhaft (Komma, Anführungszeichen) oder beim Bearbeiten `CertificateThumbprint` bzw. `HttpsPort` überschrieben; `Test-MailRouter.ps1 -Until B` prüft beides, `Set-MailRouterHttps.ps1` setzt die Werte neu |
 | Browser fragt nach Benutzername und Kennwort | Adresse liegt nicht in der Zone „Lokales Intranet“, oder der SPN fehlt |
+| Anmeldung scheitert über den Servernamen, über `localhost` klappt sie | Der Name gehört in Kerberos einem anderen Konto (meist dem Computerkonto, z. B. wegen IIS); im Systemprotokoll Ereignis 4 von Security-Kerberos. Eigenen Namen mit SPN einrichten, siehe [Server mit IIS](#server-auf-dem-schon-ein-iis-läuft) |
 | Angemeldet, aber keine Postfächer sichtbar | Die Person ist in keiner zugeordneten AD-Gruppe; eine neue Gruppenmitgliedschaft wirkt erst nach erneuter Windows-Anmeldung |
 | Browser warnt vor dem Zertifikat | Name in der Adresse steht nicht im Zertifikat, oder die Arbeitsplätze vertrauen der ausstellenden Stelle nicht |
 | Postfach „Konfiguration ungültig“ in der Übersicht | Ziel außerhalb von `AllowedTargetDomains` oder unvollständige Regel; Text steht in der Übersicht und im Ereignisprotokoll |

@@ -18,6 +18,7 @@ public sealed class ApplicationServiceTests : IDisposable
     private readonly MailboxStore _store;
     private readonly MailboxService _mailboxes;
     private readonly AdminService _admin;
+    private readonly ConnectionTestService _connections;
     private readonly UserAccess _adminAccess = new("DOM\\admin", true, new Dictionary<int, DepartmentRole>());
 
     public ApplicationServiceTests()
@@ -27,6 +28,7 @@ public sealed class ApplicationServiceTests : IDisposable
         _store = new MailboxStore(_db, new PrefixProtector(), _time);
         _mailboxes = new MailboxService(_db, new RoutingEngine(_ai), _store, monitor, _time);
         _admin = new AdminService(_db, new PrefixProtector(), _store, monitor, _time);
+        _connections = new ConnectionTestService(_db, new PrefixProtector(), _ai, monitor);
     }
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -243,6 +245,54 @@ public sealed class ApplicationServiceTests : IDisposable
 
         Assert.NotNull(await _admin.DeleteDepartmentAsync(_adminAccess, deptA, Ct));
         Assert.NotNull(await _admin.SaveDepartmentAsync(_adminAccess, 0, "B", Ct));
+    }
+
+    [Fact]
+    public async Task AiConnectionTest_ReportsAnswer_OrErrorWithHint()
+    {
+        var reader = new UserAccess("DOM\\leser", false, new Dictionary<int, DepartmentRole>());
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => _connections.TestAiAsync(reader, Ct));
+
+        var notConfigured = await _connections.TestAiAsync(_adminAccess, Ct);
+        Assert.False(notConfigured[0].Ok);
+
+        _options.Ai.Endpoint = new Uri("https://openwebui.example.org/api/chat/completions");
+        _options.Ai.Model = "modell";
+        var ok = await _connections.TestAiAsync(_adminAccess, Ct);
+        Assert.All(ok, c => Assert.True(c.Ok));
+        Assert.Contains("„K“ mit Konfidenz 92", ok[^1].Text, StringComparison.Ordinal);
+
+        var failing = new ConnectionTestService(_db, new PrefixProtector(), new ThrowingAi("KI-Schnittstelle antwortet mit HTTP 407."), new StaticOptionsMonitor(_options));
+        var failed = await failing.TestAiAsync(_adminAccess, Ct);
+        Assert.Contains(failed, c => !c.Ok && c.Text.Contains("HTTP 407", StringComparison.Ordinal));
+        Assert.Contains(failed, c => !c.Ok && c.Text.Contains("Ai:UseProxy", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ImapConnectionTest_UsesStoredPassword_AndReportsUnreachableServer()
+    {
+        var (deptA, _) = await SeedAsync();
+        var model = new MailboxEditModel { Name = "Neu", Address = "neu@example.org", CatchAllAddress = "zentral@example.org", DepartmentId = deptA, ImapHost = "imap" };
+        model.ImapUsername = "svc";
+
+        Assert.Contains("Passwort", Assert.Single(await _connections.TestImapAsync(_adminAccess, model, Ct)).Text, StringComparison.Ordinal);
+
+        model.NewPassword = "pw1";
+        Assert.Empty(await _admin.SaveMailboxAsync(_adminAccess, model, Ct));
+
+        // Gespeichertes Passwort wird genommen; Port 1 auf dem eigenen Rechner nimmt keine Verbindung an.
+        model.ImapHost = "127.0.0.1";
+        model.ImapPort = 1;
+        model.ImapSecurity = MailKit.Security.SecureSocketOptions.None;
+        var check = Assert.Single(await _connections.TestImapAsync(_adminAccess, model, Ct));
+        Assert.False(check.Ok);
+        Assert.StartsWith("Verbindung zu 127.0.0.1:1", check.Text, StringComparison.Ordinal);
+    }
+
+    private sealed class ThrowingAi(string message) : MailRouter.Core.Ai.IAiAnswerProvider
+    {
+        public Task<MailRouter.Core.Ai.AiAnswer> AskAsync(IncomingMail mail, AiQuestion question, CancellationToken cancellationToken) =>
+            throw new MailRouter.Core.Ai.AiUnavailableException(message);
     }
 
     private async Task<(int DeptA, int DeptB)> SeedAsync()

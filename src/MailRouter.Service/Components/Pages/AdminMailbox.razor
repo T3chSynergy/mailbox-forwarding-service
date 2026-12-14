@@ -3,6 +3,7 @@
 @using MailKit.Security
 @using MailRouter.Infrastructure.Configuration
 @inject AdminService AdminService
+@inject ConnectionTestService ConnectionTests
 @inject CurrentUser CurrentUser
 @inject NavigationManager Navigation
 
@@ -86,6 +87,11 @@ else if (_model is not null)
             }
         </div>
         <p class="hint">Das Passwort wird mit DPAPI des Servers verschlüsselt gespeichert und nie wieder angezeigt.</p>
+        <p>
+            <button @onclick="TestImapAsync" disabled="@_testing">@(_testing ? "Prüfe …" : "IMAP-Verbindung testen")</button>
+            <span class="hint">prüft die eingegebenen Daten, auch ungespeichert; im Postfach wird nichts verändert</span>
+        </p>
+        <ConnectionCheckList Checks="_imapChecks" />
     </section>
 
     @if (_errors.Count > 0)
@@ -125,6 +131,26 @@ else if (_model is not null)
     private IReadOnlyList<string> _errors = [];
     private string? _loadError;
     private bool _confirmDelete;
+    private bool _testing;
+    private IReadOnlyList<ConnectionCheck>? _imapChecks;
+
+    private async Task TestImapAsync()
+    {
+        _testing = true;
+        _imapChecks = null;
+        try
+        {
+            _imapChecks = await ConnectionTests.TestImapAsync(await CurrentUser.GetAsync(), _model!, CancellationToken.None);
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            _imapChecks = [new ConnectionCheck(false, ex.Message)];
+        }
+        finally
+        {
+            _testing = false;
+        }
+    }
 
     protected override async Task OnParametersSetAsync()
     {
