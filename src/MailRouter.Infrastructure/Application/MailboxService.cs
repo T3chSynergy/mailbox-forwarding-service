@@ -158,6 +158,29 @@ public sealed class MailboxService(
         return null;
     }
 
+    /// <summary>
+    /// Testmodus neu starten: vergisst, welche Mails des Postfachs schon bewertet wurden, sodass beim nächsten
+    /// Durchlauf alle Mails im Eingangsordner wie neue bewertet werden (z. B. nach einer Regeländerung).
+    /// Bereits umgeleitete Mails bleiben gesperrt, damit nichts doppelt versendet wird. Nur im Testmodus.
+    /// </summary>
+    /// <returns>Anzahl zurückgesetzter Mails.</returns>
+    public async Task<int> RestartDryRunAsync(UserAccess access, int mailboxId, CancellationToken cancellationToken)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+        var mailbox = await LoadForManageAsync(db, access, mailboxId, cancellationToken).ConfigureAwait(false);
+        if (MailboxModes.From(mailbox.DryRun, mailbox.Simulation) != MailboxMode.DryRun)
+        {
+            throw new InvalidOperationException("Neu starten geht nur im Testmodus.");
+        }
+
+        var count = await db.ProcessedMessages
+            .Where(p => p.Mailbox == mailbox.Name && p.Status != ProcessingState.Redirected)
+            .ExecuteDeleteAsync(cancellationToken).ConfigureAwait(false);
+        Audit(db, access, mailbox.DepartmentId, $"Postfach '{mailbox.Name}': Testmodus neu gestartet, {count} Mails werden neu bewertet.");
+        await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        return count;
+    }
+
     public static string ModeName(MailboxMode mode) => mode switch
     {
         MailboxMode.DryRun => "Testmodus",

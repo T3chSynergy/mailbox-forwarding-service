@@ -3,6 +3,7 @@ using MailRouter.Infrastructure.Configuration;
 using MailRouter.Infrastructure.Mail;
 using MailRouter.Infrastructure.Persistence;
 using MailRouter.Infrastructure.Processing;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace MailRouter.Infrastructure.Tests;
@@ -85,6 +86,23 @@ public sealed class MailboxProcessorTests : IDisposable
 
         Assert.Single(_redirector.Sent);
         Assert.Empty(_source.Inbox);
+    }
+
+    [Fact]
+    public async Task DryRun_AfterResetOfState_EvaluatesMailAgain()
+    {
+        _source.Add(TestMails.Create("1@example.com"));
+        await RunAsync(TestMails.Mailbox(dryRun: true));
+        await using (var db = _db.CreateDbContext())
+        {
+            await db.ProcessedMessages.ExecuteDeleteAsync(TestContext.Current.CancellationToken);
+        }
+
+        var again = await RunAsync(TestMails.Mailbox(dryRun: true));
+
+        Assert.Equal(1, again.DryRun);
+        using var check = _db.CreateDbContext();
+        Assert.Equal(2, check.RoutingLog.Count());
     }
 
     [Fact]
