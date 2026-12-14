@@ -199,8 +199,34 @@ liegt.
   Weboberfläche“ für den Port an.
 - **Kerberos:** für den DNS-Namen, unter dem die Oberfläche erreichbar ist, einen
   SPN auf dem Dienstkonto eintragen, z. B.
-  `setspn -S HTTP/mailrouter.example.org DOMAENE\svc-mailrouter`. Ohne SPN
-  fällt die Anmeldung auf NTLM zurück.
+  `setspn -S HTTP/mailrouter.example.org DOMAENE\svc-mailrouter`. Gibt es für den
+  Namen gar keinen SPN, fällt die Anmeldung auf NTLM zurück. Gehört der Name
+  aber schon einem anderen Konto, scheitert sie (siehe nächster Abschnitt).
+
+### Server, auf dem schon ein IIS läuft
+
+- **Port:** Kestrel und IIS können sich Port 443 nicht teilen. MailRouter
+  bekommt einen eigenen Port, z. B.
+  `.\Set-MailRouterHttps.ps1 … -Port 8443 -OpenFirewall`; die Oberfläche ist
+  dann unter `https://<name>:8443` erreichbar.
+- **Zertifikat:** Das Zertifikat des IIS lässt sich mitnutzen, wenn der Name, unter
+  dem MailRouter aufgerufen wird, darin steht. Wird es im IIS erneuert, bekommt
+  MailRouter das nicht mit: `Set-MailRouterHttps.ps1` mit dem neuen
+  Fingerabdruck ausführen.
+- **Nicht den Rechnernamen des Servers verwenden.** Für den Rechnernamen stellt
+  die Domäne Kerberos-Tickets für das Computerkonto aus, mit dem auch der IIS
+  arbeitet. Das Dienstkonto von MailRouter kann sie nicht lesen; die Anmeldung
+  scheitert, auch wenn das Kennwort von Hand eingegeben wird. Ein SPN
+  `HTTP/<rechnername>` auf dem Dienstkonto würde dafür die Windows-Anmeldung des
+  IIS stören. Stattdessen:
+  1. im DNS einen **A-Eintrag** (kein CNAME) für MailRouter anlegen, z. B.
+     `mailrouter.example.org`, auf die IP des Servers,
+  2. `setspn -S HTTP/mailrouter.example.org DOMAENE\svc-mailrouter`,
+  3. ein Zertifikat mit diesem Namen einspielen und `Set-MailRouterHttps.ps1`
+     mit seinem Fingerabdruck ausführen, Dienst neu starten.
+
+  Bis dahin funktioniert auf dem Server selbst `https://localhost:<port>`
+  (Anmeldung per NTLM, mit Zertifikatswarnung).
 - **Administration:** wer Bereiche, AD-Gruppen und Postfächer verwalten darf,
   steht in `Web:AdminGroups` (AD-Gruppen im Format `DOMAENE\Gruppe`). Alle
   anderen Rechte vergibt die Administration in der Oberfläche: je Bereich
@@ -366,8 +392,9 @@ nicht stimmt. Meldungen des Dienstes stehen im Ereignisprotokoll „Anwendung“
 | Dienst startet nicht, Meldung „kein Zertifikat eingestellt“ | Schritt 3 fehlt: `Set-MailRouterHttps.ps1` |
 | Dienst startet nicht, Fehler 1069 „Anmeldung fehlgeschlagen“ | Kennwort des Dienstkontos falsch oder geändert, oder das Recht „Anmelden als Dienst“ fehlt (GPO): Schritt 4 bzw. Schritt 2 erneut ausführen |
 | „Zum Zertifikat … fehlt der private Schlüssel“ | Das Dienstkonto darf den privaten Schlüssel nicht lesen: Schritt 3 erneut ausführen |
-| Dienst startet nicht nach einer Änderung an `appsettings.json` | JSON fehlerhaft (Komma, Anführungszeichen); `Test-MailRouter.ps1 -Until B` prüft das |
+| Dienst startet nicht nach einer Änderung an `appsettings.json` (Fehler 1053) | JSON fehlerhaft (Komma, Anführungszeichen) oder beim Bearbeiten `CertificateThumbprint` bzw. `HttpsPort` überschrieben; `Test-MailRouter.ps1 -Until B` prüft beides, `Set-MailRouterHttps.ps1` setzt die Werte neu |
 | Browser fragt nach Benutzername und Kennwort | Adresse liegt nicht in der Zone „Lokales Intranet“, oder der SPN fehlt |
+| Anmeldung scheitert über den Servernamen, über `localhost` klappt sie | Der Name gehört in Kerberos einem anderen Konto (meist dem Computerkonto, z. B. wegen IIS); im Systemprotokoll Ereignis 4 von Security-Kerberos. Eigenen Namen mit SPN einrichten, siehe [Server mit IIS](#server-auf-dem-schon-ein-iis-läuft) |
 | Angemeldet, aber keine Postfächer sichtbar | Die Person ist in keiner zugeordneten AD-Gruppe; eine neue Gruppenmitgliedschaft wirkt erst nach erneuter Windows-Anmeldung |
 | Browser warnt vor dem Zertifikat | Name in der Adresse steht nicht im Zertifikat, oder die Arbeitsplätze vertrauen der ausstellenden Stelle nicht |
 | Postfach „Konfiguration ungültig“ in der Übersicht | Ziel außerhalb von `AllowedTargetDomains` oder unvollständige Regel; Text steht in der Übersicht und im Ereignisprotokoll |
