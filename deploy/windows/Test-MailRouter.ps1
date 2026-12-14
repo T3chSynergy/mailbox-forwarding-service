@@ -268,7 +268,7 @@ if (Test-Section 'G') {
             Where-Object { $_.ProviderName -eq $defaults.EventSource -or ($_.ProviderName -in '.NET Runtime', 'Application Error' -and $_.Message -match 'MailRouter') })
     Write-Check -Ok ($events.Count -eq 0) -Text "keine Fehler des Dienstes ($($events.Count) gefunden)"
     foreach ($e in ($events | Select-Object -First 3)) {
-        Write-MailRouterInfo ("{0:HH:mm:ss} [{1}] {2}" -f $e.TimeCreated, $e.ProviderName, (($e.Message -split "`r?`n") | Select-Object -First 4 | Out-String).Trim())
+        Write-MailRouterInfo ("{0:HH:mm:ss} [{1}] {2}" -f $e.TimeCreated, $e.ProviderName, (($e.Message -split "`r?`n") | Where-Object { $_.Trim() } | Select-Object -First 4 | Out-String).Trim())
     }
 }
 
