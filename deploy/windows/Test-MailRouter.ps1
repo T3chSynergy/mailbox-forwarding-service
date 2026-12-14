@@ -122,6 +122,40 @@ if (Test-Section 'B') {
         else {
             Write-Check -Ok $false -Text 'HTTPS eingerichtet' -Hint 'Schritt 3: Set-MailRouterHttps.ps1 (ohne Zertifikat startet der Dienst nicht).'
         }
+
+        # KI-Anbindung: Adresse plausibel, verschlüsselter Schlüssel auf diesem Server lesbar
+        $ai = $null
+        $root = [IO.File]::ReadAllText($settingsFile) | ConvertFrom-Json
+        if ($root.PSObject.Properties['MailRouter'] -and $root.MailRouter.PSObject.Properties['Ai']) { $ai = $root.MailRouter.Ai }
+        if ($ai) {
+            $endpoint = ''
+            if ($ai.PSObject.Properties['Endpoint']) { $endpoint = [string]$ai.Endpoint }
+            $uri = $null
+            $endpointOk = [Uri]::TryCreate($endpoint, [UriKind]::Absolute, [ref]$uri) -and $uri.AbsolutePath.TrimEnd('/').EndsWith('/chat/completions')
+            Write-Check -Ok $endpointOk -Text "KI-Endpunkt $endpoint" -Hint 'Ai:Endpoint muss auf /chat/completions enden, bei Open WebUI https://<server>/api/chat/completions.'
+
+            $protected = ''
+            if ($ai.PSObject.Properties['ApiKeyProtected']) { $protected = [string]$ai.ApiKeyProtected }
+            if ($protected) {
+                $keyOk = $false
+                try {
+                    Add-Type -AssemblyName System.Security
+                    $entropy = [Text.Encoding]::UTF8.GetBytes('MailRouter')
+                    $scope = [Security.Cryptography.DataProtectionScope]::LocalMachine
+                    [void][Security.Cryptography.ProtectedData]::Unprotect([Convert]::FromBase64String($protected), $entropy, $scope)
+                    $keyOk = $true
+                }
+                catch {
+                    $keyOk = $false
+                }
+                Write-Check -Ok $keyOk -Text 'Ai:ApiKeyProtected lässt sich auf diesem Server entschlüsseln' `
+                    -Hint ('Dort gehört die Ausgabe von "MailRouter.Service.exe protect <Schlüssel>" hin, auf diesem Server erzeugt, ' +
+                        'nicht der Schlüssel selbst.')
+            }
+            if ($ai.PSObject.Properties['UseProxy'] -and -not [bool]$ai.UseProxy) {
+                Write-MailRouterInfo 'KI-Verbindung direkt ohne Proxy (Ai:UseProxy = false).'
+            }
+        }
     }
 }
 
