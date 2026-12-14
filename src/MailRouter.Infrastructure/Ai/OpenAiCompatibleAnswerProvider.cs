@@ -17,6 +17,10 @@ public sealed class OpenAiCompatibleAnswerProvider(HttpClient httpClient, OpenAi
     {
         ArgumentNullException.ThrowIfNull(mail);
         ArgumentNullException.ThrowIfNull(question);
+        if (options.ConfigurationError is { } configurationError)
+        {
+            throw new AiUnavailableException(configurationError);
+        }
 
         using var request = new HttpRequestMessage(HttpMethod.Post, options.Endpoint)
         {

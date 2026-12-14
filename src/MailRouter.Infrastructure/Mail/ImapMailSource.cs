@@ -17,7 +17,17 @@ public sealed class ImapMailSourceFactory(ISecretProtector secretProtector) : IM
         try
         {
             await client.ConnectAsync(settings.Host, settings.Port, settings.Security, cancellationToken).ConfigureAwait(false);
-            var password = SecretResolver.Resolve(settings.Password, settings.PasswordProtected, secretProtector) ?? string.Empty;
+            string password;
+            try
+            {
+                password = SecretResolver.Resolve(settings.Password, settings.PasswordProtected, secretProtector) ?? string.Empty;
+            }
+            catch (Exception ex) when (ex is System.Security.Cryptography.CryptographicException or FormatException)
+            {
+                throw new InvalidOperationException(
+                    "Das gespeicherte IMAP-Passwort lässt sich auf diesem Server nicht entschlüsseln. Passwort in der Administration neu eingeben.", ex);
+            }
+
             await client.AuthenticateAsync(settings.Username, password, cancellationToken).ConfigureAwait(false);
 
             var folder = await client.GetFolderAsync(settings.Folder, cancellationToken).ConfigureAwait(false);

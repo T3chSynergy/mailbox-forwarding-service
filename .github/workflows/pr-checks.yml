@@ -251,6 +251,26 @@ jobs:
             -Until C
           if ($LASTEXITCODE -ne 0) { throw "Abnahme bis C: $LASTEXITCODE Fehler" }
 
+      - name: KI-Schlüssel - Klartext wird erkannt, verschlüsselter Wert passt
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $file = "$env:DATA_DIR\appsettings.json"
+          $dirs = @{ InstallDir = $env:INSTALL_DIR; DataDir = $env:DATA_DIR }
+          function Set-ApiKeyProtected([string] $Value) {
+            $text = [IO.File]::ReadAllText($file)
+            $text = $text -replace '"ApiKeyProtected":\s*"[^"]*"', ('"ApiKeyProtected": "' + $Value + '"')
+            [IO.File]::WriteAllText($file, $text, (New-Object Text.UTF8Encoding $false))
+          }
+          # Häufiger Fehler: Schlüssel im Klartext bei ApiKeyProtected
+          Set-ApiKeyProtected 'sk-klartext'
+          & ./deploy/windows/Test-MailRouter.ps1 @dirs -Until B
+          if ($LASTEXITCODE -ne 1) { throw "Klartext bei ApiKeyProtected nicht erkannt ($LASTEXITCODE Fehler)." }
+          # Richtig: Ausgabe von "protect" auf diesem Server
+          $protected = (& "$env:INSTALL_DIR\MailRouter.Service.exe" protect 'sk-ci-test' | Select-Object -Last 1).Trim()
+          Set-ApiKeyProtected $protected
+          & ./deploy/windows/Test-MailRouter.ps1 @dirs -Until B
+          if ($LASTEXITCODE -ne 0) { throw "Verschlüsselter Schlüssel nicht akzeptiert: $LASTEXITCODE Fehler" }
+
       - name: "Schritt 4: Register-MailRouterService.ps1 und Abnahme"
         run: |
           $ErrorActionPreference = 'Stop'

@@ -15,6 +15,12 @@ public sealed class OpenAiCompatibleOptions
     /// <summary>API-Schlüssel. Wird nie protokolliert und gehört nicht ins Repository.</summary>
     public string? ApiKey { get; set; }
 
+    /// <summary>
+    /// Fehler in der Konfiguration (z. B. API-Schlüssel nicht entschlüsselbar). Ist er gesetzt, wird die KI nicht
+    /// gefragt; jede Anfrage meldet stattdessen diesen Text. So bleibt die Oberfläche nutzbar.
+    /// </summary>
+    public string? ConfigurationError { get; set; }
+
     /// <summary>Modellname, z. B. <c>llama3.1:8b</c>.</summary>
     public required string Model { get; set; }
 

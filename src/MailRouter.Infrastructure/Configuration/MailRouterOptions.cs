@@ -77,14 +77,36 @@ public sealed class AiSettings
     /// <summary>HTTP-Handler für die KI-Verbindung, mit oder ohne Proxy.</summary>
     public HttpMessageHandler CreateHttpHandler() => new HttpClientHandler { UseProxy = UseProxy };
 
+    /// <summary>
+    /// Verbindungsdaten für die KI. Wirft nicht: Fehler in der Konfiguration stehen in
+    /// <see cref="OpenAiCompatibleOptions.ConfigurationError"/> und werden bei jeder KI-Anfrage gemeldet.
+    /// </summary>
     public OpenAiCompatibleOptions ToOptions(ISecretProtector protector)
     {
         ArgumentNullException.ThrowIfNull(protector);
+        string? apiKey = null;
+        string? error = null;
+        if (Endpoint is null || !Endpoint.IsAbsoluteUri)
+        {
+            error = "Ai:Endpoint ist nicht eingestellt (Open WebUI: https://<server>/api/chat/completions).";
+        }
+
+        try
+        {
+            apiKey = SecretResolver.Resolve(ApiKey, ApiKeyProtected, protector);
+        }
+        catch (Exception ex) when (ex is System.Security.Cryptography.CryptographicException or FormatException or PlatformNotSupportedException)
+        {
+            error ??= "Ai:ApiKeyProtected lässt sich auf diesem Server nicht entschlüsseln. Dort gehört der Wert hin, den "
+                + "„MailRouter.Service.exe protect <Schlüssel>“ auf diesem Server ausgibt, nicht der Schlüssel selbst.";
+        }
+
         return new OpenAiCompatibleOptions
         {
-            Endpoint = Endpoint ?? new Uri("http://localhost/"),
+            Endpoint = Endpoint is { IsAbsoluteUri: true } endpoint ? endpoint : new Uri("http://localhost/"),
             Model = Model,
-            ApiKey = SecretResolver.Resolve(ApiKey, ApiKeyProtected, protector),
+            ApiKey = apiKey,
+            ConfigurationError = error,
             MaxBodyCharacters = MaxBodyCharacters,
             Timeout = Timeout,
             UseJsonSchema = UseJsonSchema,

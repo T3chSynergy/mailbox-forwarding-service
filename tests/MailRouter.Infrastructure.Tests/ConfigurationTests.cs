@@ -39,6 +39,37 @@ public sealed class ConfigurationTests
         Assert.Empty(MailboxValidation.Validate(mailbox, new RuleValidator(options.AllowedTargetDomains), options.Smtp.IsConfigured));
     }
 
+    [Fact]
+    public async Task AiOptions_UnreadableKey_DoesNotThrow_ButEveryRequestReportsIt()
+    {
+        var settings = new AiSettings
+        {
+            Endpoint = new Uri("https://openwebui.example.org/api/chat/completions"),
+            Model = "m",
+            ApiKeyProtected = "sk-klartext-statt-verschluesselt",
+        };
+
+        var options = settings.ToOptions(new FailingProtector());
+
+        Assert.Null(options.ApiKey);
+        Assert.Contains("ApiKeyProtected", options.ConfigurationError, StringComparison.Ordinal);
+        var provider = new MailRouter.Infrastructure.Ai.OpenAiCompatibleAnswerProvider(new HttpClient(), options);
+        var mail = new IncomingMail { MessageId = "1", From = "a@example.org" };
+        var ex = await Assert.ThrowsAsync<MailRouter.Core.Ai.AiUnavailableException>(
+            () => provider.AskAsync(mail, new AiQuestion { Prompt = "?" }, TestContext.Current.CancellationToken));
+        Assert.Contains("protect", ex.Message, StringComparison.Ordinal);
+
+        Assert.Contains("Ai:Endpoint", new AiSettings { Model = "m" }.ToOptions(new FailingProtector()).ConfigurationError, StringComparison.Ordinal);
+        Assert.Null(new AiSettings { Endpoint = settings.Endpoint, Model = "m", ApiKey = "k" }.ToOptions(new FailingProtector()).ConfigurationError);
+    }
+
+    private sealed class FailingProtector : ISecretProtector
+    {
+        public string Protect(string plainText) => plainText;
+
+        public string Unprotect(string protectedText) => throw new FormatException("kein Base64");
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
