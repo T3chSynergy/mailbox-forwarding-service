@@ -248,6 +248,37 @@ public sealed class ApplicationServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task RestartDryRun_ForgetsEvaluations_ButKeepsRedirected()
+    {
+        var (deptA, _) = await SeedAsync();
+        var manager = new UserAccess("DOM\\regeln", false, new Dictionary<int, DepartmentRole> { [deptA] = DepartmentRole.RuleManager });
+        var reader = new UserAccess("DOM\\leser", false, new Dictionary<int, DepartmentRole> { [deptA] = DepartmentRole.Reader });
+        var id = await MailboxIdAsync("A-Postfach");
+        await using (var db = _db.CreateDbContext())
+        {
+            db.ProcessedMessages.AddRange(
+                new ProcessedMessage { Mailbox = "A-Postfach", MessageKey = "1", Status = ProcessingState.DryRun },
+                new ProcessedMessage { Mailbox = "A-Postfach", MessageKey = "2", Status = ProcessingState.Pending, Attempts = 2 },
+                new ProcessedMessage { Mailbox = "A-Postfach", MessageKey = "3", Status = ProcessingState.Redirected },
+                new ProcessedMessage { Mailbox = "B-Postfach", MessageKey = "4", Status = ProcessingState.DryRun });
+            await db.SaveChangesAsync(Ct);
+        }
+
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => _mailboxes.RestartDryRunAsync(reader, id, Ct));
+        Assert.Equal(2, await _mailboxes.RestartDryRunAsync(manager, id, Ct));
+
+        await using (var db = _db.CreateDbContext())
+        {
+            Assert.Equal(["3", "4"], await db.ProcessedMessages.OrderBy(p => p.MessageKey).Select(p => p.MessageKey).ToListAsync(Ct));
+        }
+
+        Assert.Contains(await _mailboxes.GetAuditAsync(manager, 10, Ct), e => e.Action.Contains("Testmodus neu gestartet, 2 Mails", StringComparison.Ordinal));
+
+        Assert.Null(await _mailboxes.SetSwitchesAsync(manager, id, MailboxMode.Simulation, true, true, Ct));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => _mailboxes.RestartDryRunAsync(manager, id, Ct));
+    }
+
+    [Fact]
     public async Task AiConnectionTest_ReportsAnswer_OrErrorWithHint()
     {
         var reader = new UserAccess("DOM\\leser", false, new Dictionary<int, DepartmentRole>());

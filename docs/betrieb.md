@@ -288,7 +288,7 @@ Postfach oder auf der Regelseite umgestellt und gilt ab dem nächsten Durchlauf.
 
 | Betriebsart | Was geschieht mit einer Mail | Braucht SMTP |
 | --- | --- | --- |
-| Testmodus | Regeln prüfen und protokollieren; die Mail bleibt unverändert im Posteingang | nein |
+| Testmodus | Regeln prüfen und protokollieren; die Mail bleibt unverändert im Posteingang. Jede Mail wird nur einmal bewertet; „Testmodus neu starten“ auf der Regelseite bewertet beim nächsten Durchlauf alle Mails im Posteingang neu (bereits umgeleitete ausgenommen) | nein |
 | Simulation | Regeln prüfen, protokollieren und die Mail im Postfach in einen Ordner je Regel und Ziel verschieben; nichts wird versendet | nein |
 | Umleiten | Per SMTP an die Ziele umleiten, Original löschen | ja |
 

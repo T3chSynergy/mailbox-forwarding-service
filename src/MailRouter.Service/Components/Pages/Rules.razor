@@ -29,7 +29,8 @@
             @switch (_mode)
             {
                 case MailboxMode.DryRun:
-                    <text>Regeln werden geprüft und protokolliert, aber nichts wird umgeleitet, verschoben oder gelöscht.</text>
+                    <text>Regeln werden geprüft und protokolliert, aber nichts wird umgeleitet, verschoben oder gelöscht.
+                        Jede Mail wird nur einmal bewertet.</text>
                     break;
                 case MailboxMode.Simulation:
                     <text>Mails werden nicht versendet, sondern im Postfach in den Ordner „@_mailbox.SimulationFolder“ verschoben,
@@ -40,6 +41,25 @@
                     break;
             }
         </p>
+        @if (_mode == MailboxMode.DryRun && _canManage)
+        {
+            <p>
+                @if (_confirmRestart)
+                {
+                    <button class="primary" @onclick="RestartDryRunAsync">Ja, alle Mails neu bewerten</button>
+                    <button @onclick="() => _confirmRestart = false">Abbrechen</button>
+                }
+                else
+                {
+                    <button @onclick="() => _confirmRestart = true">Testmodus neu starten</button>
+                }
+                <span class="hint">Beim nächsten Durchlauf werden alle Mails im Posteingang wie neue bewertet, z. B. nach einer Regeländerung.</span>
+            </p>
+            @if (_restartInfo is not null)
+            {
+                <p class="hint">@_restartInfo</p>
+            }
+        }
         <label class="check">
             <input type="checkbox" checked="@_rulesEnabled" disabled="@(!_canManage)" @onchange="e => SetSwitchAsync(e, nameof(_rulesEnabled))" />
             Regelbasis aktiv. Aus = alle Mails gehen an die Auffangadresse.
@@ -142,6 +162,8 @@
     private bool _aiEnabled;
     private bool _rulesEnabled;
     private int? _confirmDelete;
+    private bool _confirmRestart;
+    private string? _restartInfo;
     private string? _error;
 
     protected override Task OnParametersSetAsync() => LoadAsync();
@@ -193,6 +215,16 @@
         _modeVersion++;
     }
 
+    private Task RestartDryRunAsync()
+    {
+        _confirmRestart = false;
+        return RunAsync(async access =>
+        {
+            var count = await MailboxService.RestartDryRunAsync(access, Id, CancellationToken.None);
+            _restartInfo = $"Neu gestartet: {count} bisher bewertete Mails werden beim nächsten Durchlauf (spätestens in 5 Minuten) neu bewertet.";
+        });
+    }
+
     private Task SetEnabledAsync(int ruleId, bool enabled) =>
         RunAsync(access => MailboxService.SetRuleEnabledAsync(access, Id, ruleId, enabled, CancellationToken.None));
 
@@ -212,7 +244,7 @@
         {
             await action(await CurrentUser.GetAsync());
         }
-        catch (Exception ex) when (ex is UnauthorizedAccessException or KeyNotFoundException)
+        catch (Exception ex) when (ex is UnauthorizedAccessException or KeyNotFoundException or InvalidOperationException)
         {
             _error = ex.Message;
         }
